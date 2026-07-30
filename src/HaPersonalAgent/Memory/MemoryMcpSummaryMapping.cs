@@ -14,17 +14,18 @@ namespace HaPersonalAgent.Memory;
 /// </summary>
 public static class MemoryMcpSummaryMapping
 {
-    public const string Domain = "home";
     public const string NoteType = "conversation_summary";
 
     public static string BuildDedupKey(string conversationKey) => $"hpa-summary-{conversationKey}";
 
     public static IReadOnlyDictionary<string, object?> BuildUpsertArguments(
         ConversationSummaryMemory summary,
-        string sourceAgent) =>
+        string sourceAgent,
+        string domain) =>
         new Dictionary<string, object?>
         {
-            ["domain"] = Domain,
+            // HPA-054: зеркало summary кладём в НАСТРОЕННЫЙ домен (memory_mcp_domain), а не в хардкод "home".
+            ["domain"] = domain,
             ["type"] = NoteType,
             ["dedupKey"] = BuildDedupKey(summary.ConversationKey),
             ["title"] = $"Conversation summary — {summary.ConversationKey}",

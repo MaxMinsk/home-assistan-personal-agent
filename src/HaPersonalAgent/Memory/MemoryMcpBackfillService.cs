@@ -77,7 +77,7 @@ public sealed class MemoryMcpBackfillService : BackgroundService
 
             foreach (var summary in summaries)
             {
-                var arguments = MemoryMcpSummaryMapping.BuildUpsertArguments(summary, ApplicationInfo.Name);
+                var arguments = MemoryMcpSummaryMapping.BuildUpsertArguments(summary, ApplicationInfo.Name, _options.Value.Domain);
                 if (await TryUpsertAsync(arguments, cancellationToken))
                 {
                     summariesBackfilled++;

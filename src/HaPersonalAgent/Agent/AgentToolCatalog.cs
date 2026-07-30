@@ -203,9 +203,10 @@ public sealed class AgentToolCatalog
 
         if (_memoryMcpClient is not null && _memoryMcpOptions?.Value.IsConfigured == true)
         {
-            instructions.AppendLine("Long-term memory tools are available: memory_recall (search durable facts by query/tags/type), memory_tags (discover facet tags), propose_memory_save (save a durable fact via approval), memory_mcp_status (check Memory MCP availability).");
-            instructions.AppendLine("Grounding rule (no fabrication): answer from memory only when a tool actually returned matching results. If memory_recall or the auto-injected context returns no hits, say plainly that you found nothing and ask the user — never invent facts, lists, variety names, or counts to fill the gap. Never claim you saved or updated a note unless a save/upsert tool reported success; proposing a save still needs explicit user approval.");
-            instructions.AppendLine("Memory is structured: notes have a type (e.g. seed_variety, fact, equipment, recipe) and facet tags (e.g. crop:pepper, form:seeds, heat:none, use:container, have/want). The full-text index matches exact word forms with AND, so a raw question often misses — for 'how many / which / list X' questions prefer a STRUCTURED search: call memory_recall with tags (e.g. 'crop:pepper') and/or type (e.g. 'seed_variety') and LEAVE THE QUERY EMPTY (when tags/type are set the free-text query is ignored — adding it would AND-match to nothing). To narrow within a tag, add more facet tags (e.g. heat:very_hot, use:container), not free text. Use memory_tags (optionally with a prefix like 'crop') to discover the right facet first, and read `total` for the count.");
+            instructions.AppendLine("Long-term memory tools are available: memory_recall (searches ALL the user's memory across every domain by default — home, development/software-projects, kitchen, etc.; pass domain and/or project to narrow, e.g. project 'memory-mcp'), memory_tags (discover facet tags, scope-aware — only lists tags you can actually retrieve), propose_memory_save (save a durable fact via approval), memory_mcp_status (check Memory MCP availability).");
+            instructions.AppendLine("Grounding rule (no fabrication) — this is strict: before you answer ANYTHING about the user's projects, backlog, saved notes or facts, you MUST call memory_recall first (it is cross-domain; add project=<name> when the user names a project). Answer only from what a tool actually returned. If memory_recall returns no hits, say plainly that you found nothing and ask the user — NEVER invent a project, a backlog, task lists, facts, names or counts to fill the gap, and never present a plausible-sounding summary as if it came from memory. Never claim you saved or updated a note unless a save/upsert tool reported success; proposing a save still needs explicit user approval.");
+            instructions.AppendLine("A tag or facet COUNT is not a finding: memory_tags telling you 'feature:x (74)' only means that facet exists — it is NOT evidence of a project or 'active work area'. Never report a topic, project or work area (and never persist one to memory) unless memory_recall actually returned at least one underlying note for it. If a tag looks interesting, recall it; if the recall is empty, treat the tag as unconfirmed and say so.");
+            instructions.AppendLine("Memory is structured: notes have a type (e.g. seed_variety, fact, equipment, recipe) and facet tags (e.g. crop:pepper, form:seeds, heat:none, use:container, have/want). The full-text index matches exact word forms with AND, so a raw question often misses — for 'how many / which / list X' questions prefer a STRUCTURED search: call memory_recall with tags (e.g. 'crop:pepper') and/or type (e.g. 'seed_variety') and LEAVE THE QUERY EMPTY (when tags/type are set the free-text query is ignored — adding it would AND-match to nothing). To narrow within a tag, add more facet tags (e.g. heat:very_hot, use:container), not free text. Use memory_tags (optionally with a domain like 'home' or a prefix like 'crop') to discover the right facet first, then confirm it with a memory_recall that returns real notes.");
             instructions.AppendLine("Counting and listing: a recall result shows only a page of snippets but reports the full match count as `total`. Answer 'how many X' from `total`, not from the number of snippets shown. To enumerate every item, if `hasMore` is true call memory_recall again with a larger topK or the next offset until you have covered `total` before listing.");
         }
 
@@ -441,6 +442,8 @@ public sealed class AgentToolCatalog
             string query,
             string tags,
             string type,
+            string domain,
+            string project,
             int topK,
             int offset,
             CancellationToken cancellationToken)
@@ -485,12 +488,26 @@ public sealed class AgentToolCatalog
                 // misses on word forms. notes_search ANDs query tokens, so a free-text query is reduced
                 // to content tokens with prefix matching (MemoryRecallQueryBuilder). query/tags/type are
                 // all optional and combined when present.
+                // HPA-054: по умолчанию НЕ ограничиваем домен — сервер ищет по всем доступным доменам, поэтому
+                // агент видит и dev-проекты, и home. Домен/проект — опциональные сужения, если модель их передала.
                 var searchArguments = new Dictionary<string, object?>
                 {
-                    ["domain"] = MemoryMcpSaveActionExecutor.MemoryDomain,
                     ["limit"] = normalizedTopK,
                     ["offset"] = normalizedOffset,
                 };
+
+                var domainFilter = string.IsNullOrWhiteSpace(domain) ? null : domain.Trim();
+                var projectFilter = string.IsNullOrWhiteSpace(project) ? null : project.Trim();
+
+                if (domainFilter is not null)
+                {
+                    searchArguments["domain"] = domainFilter;
+                }
+
+                if (projectFilter is not null)
+                {
+                    searchArguments["project"] = projectFilter;
+                }
 
                 if (builtQuery is not null)
                 {
@@ -565,15 +582,15 @@ public sealed class AgentToolCatalog
         }
 
         return AIFunctionFactory.Create(
-            (Func<string, string, string, int, int, CancellationToken, Task<string>>)RecallMemoryAsync,
+            (Func<string, string, string, string, string, int, int, CancellationToken, Task<string>>)RecallMemoryAsync,
             name: "memory_recall",
-            description: "Searches the user's durable long-term memory (Memory MCP, domain home: garden/seeds, pets, property, saved facts). Combine any of: query (natural language, e.g. 'dog feeding schedule'); tags (comma-separated facet tags, e.g. 'crop:pepper' or 'crop:pepper,form:seeds'); type (note type, e.g. 'seed_variety'). For 'how many / which / list X' questions prefer tags and/or type — they are exact and morphology-proof, unlike free text; call memory_tags first to discover the right facet. When you pass tags or type, leave query empty: the query is ignored in favor of the structured filters (combining them AND-matches to nothing). topK is the page size (default 4, up to 25); offset paginates. The result's `total` is the full match count (use it for 'how many', not the visible snippet count); `hasMore` means page again with a larger offset. If empty, say so; never invent facts. Read-only.",
+            description: "Searches the user's durable long-term memory (Memory MCP). BY DEFAULT it searches ALL of the user's memory across every domain (home: garden/pets/property; development: the user's software projects like 'memory-mcp' and 'ha-personal-agent'; kitchen; etc.) — so ALWAYS call this before answering anything about the user's notes, projects, or saved facts, and answer only from what it returns. Optional scoping: pass domain (e.g. 'development' or 'home') to restrict to one domain, and/or project (e.g. 'memory-mcp', 'ha-personal-agent') to focus on one project — use project to cut cross-project noise when the user names a specific project. Combine any of: query (natural language, e.g. 'dog feeding schedule'); tags (comma-separated facet tags, e.g. 'crop:pepper'); type (note type, e.g. 'seed_variety' or 'backlog_item'). For 'how many / which / list X' questions prefer tags and/or type (exact, morphology-proof) — call memory_tags first to discover a facet. When you pass tags or type, leave query empty (they AND with the query and would zero it out). topK is the page size (default 4, up to 25); offset paginates. The result's `total` is the full match count; `hasMore` means page again. If it returns nothing, say plainly that you found nothing and ask the user — NEVER invent projects, backlogs, facts, or numbers. Read-only.",
             serializerOptions: null);
     }
 
     private AIFunction CreateMemoryTagsTool()
     {
-        async Task<string> ListMemoryTagsAsync(string prefix, CancellationToken cancellationToken)
+        async Task<string> ListMemoryTagsAsync(string prefix, string domain, CancellationToken cancellationToken)
         {
             if (_memoryMcpClient is null)
             {
@@ -582,11 +599,21 @@ public sealed class AgentToolCatalog
 
             try
             {
-                var result = await _memoryMcpClient.CallToolAsync("tags_list", arguments: null, cancellationToken);
+                // HPA-055: используем scope-aware notes_tags, а НЕ глобальный scope-blind tags_list. tags_list
+                // отдаёт фасеты по ВСЕМ доменам мимо авторизации, поэтому агент видел теги (feature:mining-rush и
+                // т.п.), которые потом не мог достать через recall, и принимал их за «активные рабочие области».
+                // notes_tags показывает только те фасеты, что реально доступны для чтения (и сужается доменом),
+                // так что всё перечисленное здесь retrievable через memory_recall.
+                var normalizedDomain = string.IsNullOrWhiteSpace(domain) ? null : domain.Trim();
+                var arguments = normalizedDomain is null
+                    ? null
+                    : new Dictionary<string, object?> { ["domain"] = normalizedDomain };
+                var result = await _memoryMcpClient.CallToolAsync("notes_tags", arguments, cancellationToken);
                 var normalizedPrefix = string.IsNullOrWhiteSpace(prefix) ? null : prefix.Trim();
                 return JsonSerializer.Serialize(new
                 {
                     available = true,
+                    domain = normalizedDomain,
                     prefix = normalizedPrefix,
                     isError = result.IsError,
                     tags = SelectFacetTags(result.Text, normalizedPrefix, limit: 50),
@@ -600,9 +627,9 @@ public sealed class AgentToolCatalog
         }
 
         return AIFunctionFactory.Create(
-            (Func<string, CancellationToken, Task<string>>)ListMemoryTagsAsync,
+            (Func<string, string, CancellationToken, Task<string>>)ListMemoryTagsAsync,
             name: "memory_tags",
-            description: "Lists the facet tags available in long-term memory (e.g. crop:pepper, form:seeds, heat:none, use:container) with their counts, so you can search precisely by tag. Pass an optional prefix to filter (e.g. 'crop' → all crop:* tags); omit it to list the common facets. Use this to find the right tag, then call memory_recall with that tag for an exact, countable answer. Read-only.",
+            description: "Lists facet tags in the user's long-term memory with their counts (most-used first), so you can then search precisely by tag. It is scope-aware: it only surfaces tags that actually exist in the memory you can read, so everything listed here is retrievable via memory_recall (never orient on a tag you can't then fetch). Pass an optional domain (e.g. 'home', 'kitchen', 'development') to list facets within one domain; omit it to see facets across all your domains. Pass an optional prefix (e.g. 'crop' → all crop:* tags) to filter. IMPORTANT: a tag and its count only tell you a facet EXISTS — they are NOT a finding or a 'work area'. To report or rely on anything behind a tag, call memory_recall with that tag and use the notes it actually returns. Read-only.",
             serializerOptions: null);
     }
 
@@ -636,7 +663,7 @@ public sealed class AgentToolCatalog
             var selected = new List<object>();
             foreach (var property in document.RootElement.EnumerateObject())
             {
-                // tags_list is already sorted by count desc, so the first matches are the most-used.
+                // notes_tags is already sorted by count desc, so the first matches are the most-used.
                 // With no prefix, surface only facet tags (those with a "value:" form) to skip noise.
                 var include = hasPrefix
                     ? property.Name.StartsWith(prefix!, StringComparison.OrdinalIgnoreCase)

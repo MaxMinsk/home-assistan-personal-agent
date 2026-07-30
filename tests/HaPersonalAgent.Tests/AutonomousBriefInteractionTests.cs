@@ -72,7 +72,7 @@ public class AutonomousBriefInteractionTests
             Array.Empty<string>(),
             "дальше");
 
-        var deliveredMessageId = await notifier.DeliverAsync(
+        var anchor = await notifier.DeliverAsync(
             definition,
             run,
             output,
@@ -83,8 +83,10 @@ public class AutonomousBriefInteractionTests
         Assert.Equal(2, buttonMessage.Buttons.Count);
         Assert.Contains(buttonMessage.Buttons, b => b.CallbackData == $"{TelegramAutonomousAgentNotifier.SnoozeCallbackPrefix}{run.Id}");
         Assert.Contains(buttonMessage.Buttons, b => b.CallbackData == $"{TelegramAutonomousAgentNotifier.DismissCallbackPrefix}{run.Id}");
-        // Якорь reply — это сообщение с кнопками (там же вопросы).
-        Assert.Equal(buttonMessage.MessageId.ToString(System.Globalization.CultureInfo.InvariantCulture), deliveredMessageId);
+        // Якорь reply — это сообщение с кнопками (там же вопросы), и оно попало в полную карту id (HPA-057).
+        var messageId = buttonMessage.MessageId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Equal(messageId, anchor?.DeliveredMessageId);
+        Assert.Contains(messageId, anchor!.AllMessageIds!);
     }
 
     [Fact]

@@ -85,7 +85,7 @@ public sealed class AutonomousAgentCapsuleWriter
     {
         var arguments = new Dictionary<string, object?>
         {
-            ["domain"] = MemoryMcpSaveActionExecutor.MemoryDomain,
+            ["domain"] = _memoryOptions.Value.Domain,
             ["type"] = CapsuleNoteType,
             ["dedupKey"] = capsuleDedupKey,
             ["title"] = Truncate($"Автономный агент: {definition.Name}", MaxTitleLength),
@@ -152,7 +152,7 @@ public sealed class AutonomousAgentCapsuleWriter
                     "notes_upsert",
                     new Dictionary<string, object?>
                     {
-                        ["domain"] = MemoryMcpSaveActionExecutor.MemoryDomain,
+                        ["domain"] = _memoryOptions.Value.Domain,
                         ["type"] = FactNoteType,
                         ["dedupKey"] = dedupKey,
                         ["title"] = Truncate(fact, MaxTitleLength),

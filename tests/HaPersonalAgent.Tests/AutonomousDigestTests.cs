@@ -111,11 +111,55 @@ public class AutonomousDigestTests
         }
     }
 
+    [Fact]
+    public async Task Digest_saves_reply_anchors_so_any_message_routes_and_the_overview_is_ambiguous()
+    {
+        // HPA-057: reply на любое сообщение брифа/дайджеста должен сопоставиться с агентом, а не утечь в диалог;
+        // общий обзор адресован нескольким агентам сразу (неоднозначно).
+        var databasePath = CreateTemporaryDatabasePath();
+        try
+        {
+            var repository = CreateRepository(databasePath);
+            var coordinator = new AutonomousDigestDelivery(
+                repository, NullLogger<AutonomousDigestDelivery>.Instance, new FakeNotifier(), new FakeFinder());
+
+            const long chatId = 555;
+            var a = await SeedDeliveryAsync(repository, "A", chatId);
+            var b = await SeedDeliveryAsync(repository, "B", chatId);
+            await coordinator.DeliverAsync(new[] { a, b }, CancellationToken.None);
+
+            // Личный хвост агента A -> ровно один агент (точный роутинг).
+            var perAgent = await repository.FindReplyAnchorsAsync(chatId, $"digest-{a.Run.Id}", CancellationToken.None);
+            Assert.Single(perAgent);
+            Assert.Equal(a.Definition.Id, perAgent[0].AgentId);
+
+            // Общий обзор -> оба агента (петля переспросит, а не отдаст в интерактивный диалог).
+            var overview = await repository.FindReplyAnchorsAsync(chatId, "digest-overview", CancellationToken.None);
+            Assert.Equal(2, overview.Select(match => match.AgentId).Distinct().Count());
+
+            // Чужой message id -> ничего: это обычное сообщение, его обработает диалог.
+            Assert.Empty(await repository.FindReplyAnchorsAsync(chatId, "unrelated", CancellationToken.None));
+
+            // Тот же message id в ДРУГОМ чате -> ничего: якоря скоуплены чатом.
+            Assert.Empty(await repository.FindReplyAnchorsAsync(999, $"digest-{a.Run.Id}", CancellationToken.None));
+        }
+        finally
+        {
+            DeleteTemporaryDatabaseDirectory(databasePath);
+        }
+    }
+
     private static async Task<AutonomousRunDelivery> SeedDeliveryAsync(
         SqliteAutonomousAgentRepository repository,
-        string name)
+        string name,
+        long? deliveryChatId = null)
     {
         var definition = AutonomousAgentDefinition.Create(name, "миссия", AutonomousAgentScheduleKind.Weekly);
+        if (deliveryChatId is { } chatId)
+        {
+            definition = definition with { DeliveryTelegramChatId = chatId };
+        }
+
         await repository.UpsertDefinitionAsync(definition, CancellationToken.None);
         var run = AutonomousAgentRun.Start(definition.Id);
         await repository.AppendRunAsync(run, CancellationToken.None);
@@ -182,7 +226,7 @@ public class AutonomousDigestTests
         public int DigestCalls { get; private set; }
         public IReadOnlyList<string>? LastConnections { get; private set; }
 
-        public Task<string?> DeliverAsync(
+        public Task<AutonomousDigestAnchor?> DeliverAsync(
             AutonomousAgentDefinition definition,
             AutonomousAgentRun run,
             AutonomousRunOutput output,
@@ -190,7 +234,8 @@ public class AutonomousDigestTests
             CancellationToken cancellationToken)
         {
             DeliverCalls++;
-            return Task.FromResult<string?>("single-msg");
+            return Task.FromResult<AutonomousDigestAnchor?>(
+                new AutonomousDigestAnchor(run.Id, "single-msg", new[] { "single-msg" }));
         }
 
         public Task<IReadOnlyList<AutonomousDigestAnchor>> DeliverDigestAsync(
@@ -200,8 +245,12 @@ public class AutonomousDigestTests
         {
             DigestCalls++;
             LastConnections = connections;
+            // Общий обзор ("digest-overview") + личный хвост каждого агента — как в реальном нотификаторе (HPA-057).
             IReadOnlyList<AutonomousDigestAnchor> anchors = deliveries
-                .Select(d => new AutonomousDigestAnchor(d.Run.Id, $"digest-{d.Run.Id}"))
+                .Select(d => new AutonomousDigestAnchor(
+                    d.Run.Id,
+                    $"digest-{d.Run.Id}",
+                    new[] { "digest-overview", $"digest-{d.Run.Id}" }))
                 .ToList();
             return Task.FromResult(anchors);
         }

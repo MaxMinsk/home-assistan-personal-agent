@@ -112,6 +112,7 @@ public static class AutonomousAgentPromptBuilder
 
         builder.AppendLine("## Rules for this run");
         builder.AppendLine("- Ground every claim in something you actually retrieved with a tool. If a tool returned nothing, say so plainly — never invent facts, numbers, sources or listings.");
+        builder.AppendLine("- A tag or facet COUNT is not a finding. memory_tags showing 'feature:x (74 notes)' only means that facet exists — it is NOT a project, a topic you researched, or an 'active work area'. Do NOT put such a tag in `findings`, `summary` or `durableFacts`, and do NOT let it drive your next step, unless memory_recall actually returned at least one underlying note for it. If recall by that tag comes back empty, treat the tag as unconfirmed and leave it out entirely rather than reporting the count.");
         if (definition.ToolScope.AllowProposeActions)
         {
             builder.AppendLine("- You may PROPOSE a control action or a long-term memory write with the propose tools, but nothing executes until the owner approves it later — you cannot act directly in this run.");

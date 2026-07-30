@@ -62,7 +62,7 @@ public sealed class MemoryMcpConversationMemoryStore : IConversationMemoryStore
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(MirrorTimeout);
 
-            var arguments = MemoryMcpSummaryMapping.BuildUpsertArguments(summary, ApplicationInfo.Name);
+            var arguments = MemoryMcpSummaryMapping.BuildUpsertArguments(summary, ApplicationInfo.Name, _options.Value.Domain);
             var result = await _memoryClient.CallToolAsync("notes_upsert", arguments, timeout.Token);
             if (result.IsError)
             {

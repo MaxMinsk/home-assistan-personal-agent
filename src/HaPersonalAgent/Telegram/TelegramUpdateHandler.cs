@@ -434,12 +434,22 @@ public sealed class TelegramUpdateHandler
             return false;
         }
 
-        Autonomous.AutonomousAgentRun? run;
+        var messageId = repliedToMessageId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        IReadOnlyList<Autonomous.AutonomousReplyAnchorMatch> matches;
         try
         {
-            run = await _autonomousAgentRepository.FindRunByDeliveredMessageAsync(
-                repliedToMessageId.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                cancellationToken);
+            // HPA-057: сначала полная карта reply-якорей (любое сообщение брифа/дайджеста → прогон)…
+            matches = await _autonomousAgentRepository.FindReplyAnchorsAsync(chatId, messageId, cancellationToken);
+            if (matches.Count == 0)
+            {
+                // …затем легаси-путь: запуски до появления таблицы якорей знают только delivered_message_id.
+                var legacyRun = await _autonomousAgentRepository.FindRunByDeliveredMessageAsync(messageId, cancellationToken);
+                if (legacyRun is not null)
+                {
+                    matches = new[] { new Autonomous.AutonomousReplyAnchorMatch(legacyRun.Id, legacyRun.AgentId) };
+                }
+            }
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -450,17 +460,30 @@ public sealed class TelegramUpdateHandler
             return false;
         }
 
-        if (run is null)
+        if (matches.Count == 0)
         {
             // Реплай на обычное сообщение — пусть его обработает обычный диалог.
             return false;
         }
 
+        var distinctAgentIds = matches
+            .Select(match => match.AgentId)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (distinctAgentIds.Count > 1)
+        {
+            // HPA-057: ответ прилетел на ОБЩИЙ обзор дайджеста — по нему нельзя понять адресата. Осознанно НЕ отдаём
+            // его в интерактивный диалог (иначе агент ответит не на то), а просим ответить реплаем на нужный блок.
+            await SendDigestReplyDisambiguationAsync(client, chatId, distinctAgentIds, cancellationToken);
+            return true;
+        }
+
+        var target = matches[0];
         var entry = await _autonomousAgentService.RecordReplyAsync(
-            run.AgentId,
+            target.AgentId,
             text,
             Autonomous.AutonomousAgentReplySource.Telegram,
-            run.Id,
+            target.RunId,
             cancellationToken);
         if (entry is null)
         {
@@ -471,22 +494,46 @@ public sealed class TelegramUpdateHandler
             return true;
         }
 
-        var agent = await _autonomousAgentService.GetAsync(run.AgentId, cancellationToken);
+        var agent = await _autonomousAgentService.GetAsync(target.AgentId, cancellationToken);
         var nextRunText = agent?.NextRunUtc is { } nextRun
             ? $" Учту при следующем запуске ({nextRun:yyyy-MM-dd HH:mm} UTC)."
             : " Учту при следующем запуске.";
 
         await client.SendMessageAsync(
             chatId,
-            $"Принял ответ для агента «{agent?.Name ?? run.AgentId}».{nextRunText}",
+            $"Принял ответ для агента «{agent?.Name ?? target.AgentId}».{nextRunText}",
             cancellationToken);
 
         _logger.LogInformation(
             "Queued a Telegram reply for autonomous agent {AgentId} from run {RunId}; the agent was NOT started immediately by design.",
-            run.AgentId,
-            run.Id);
+            target.AgentId,
+            target.RunId);
 
         return true;
+    }
+
+    /// <summary>
+    /// HPA-057: reply прилетел на общий обзор дайджеста — адресат неоднозначен. Просим ответить реплаем на сообщение
+    /// с вопросами конкретного агента (у каждого агента в дайджесте оно своё), чтобы ответ доехал точно, а не в диалог.
+    /// </summary>
+    private async Task SendDigestReplyDisambiguationAsync(
+        ITelegramBotClientAdapter client,
+        long chatId,
+        IReadOnlyList<string> agentIds,
+        CancellationToken cancellationToken)
+    {
+        var names = new List<string>();
+        foreach (var agentId in agentIds)
+        {
+            var agent = await _autonomousAgentService!.GetAsync(agentId, cancellationToken);
+            names.Add($"«{agent?.Name ?? agentId}»");
+        }
+
+        await client.SendMessageAsync(
+            chatId,
+            $"Это общий дайджест нескольких агентов ({string.Join(", ", names)}). "
+                + "Чтобы ответ ушёл нужному, ответь реплаем на сообщение «❓ Вопросы агента …» именно того агента.",
+            cancellationToken);
     }
 
     private async Task HandleListAgentsCommandAsync(

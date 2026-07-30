@@ -20,9 +20,9 @@ public sealed class MemoryMcpConversationMemoryStoreTests
             42,
             3);
 
-        var args = MemoryMcpSummaryMapping.BuildUpsertArguments(summary, "ha-agent");
+        var args = MemoryMcpSummaryMapping.BuildUpsertArguments(summary, "ha-agent", "development");
 
-        Assert.Equal("home", args["domain"]);
+        Assert.Equal("development", args["domain"]);
         Assert.Equal("conversation_summary", args["type"]);
         Assert.Equal("hpa-summary-conv-1", args["dedupKey"]);
         Assert.Equal("ha-agent", args["sourceAgent"]);

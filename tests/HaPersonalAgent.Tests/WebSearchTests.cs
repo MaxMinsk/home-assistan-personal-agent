@@ -312,6 +312,19 @@ public class WebSearchTests
             string deliveredMessageId,
             CancellationToken cancellationToken) => Task.FromResult<AutonomousAgentRun?>(null);
 
+        public Task SaveReplyAnchorsAsync(
+            long chatId,
+            string agentId,
+            string runId,
+            IReadOnlyList<string> messageIds,
+            CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task<IReadOnlyList<AutonomousReplyAnchorMatch>> FindReplyAnchorsAsync(
+            long chatId,
+            string messageId,
+            CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<AutonomousReplyAnchorMatch>>(Array.Empty<AutonomousReplyAnchorMatch>());
+
         public Task EnqueueReplyAsync(AutonomousAgentInboxEntry entry, CancellationToken cancellationToken) =>
             Task.CompletedTask;
 

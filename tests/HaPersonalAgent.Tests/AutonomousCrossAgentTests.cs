@@ -39,6 +39,21 @@ public class AutonomousCrossAgentTests
     }
 
     [Fact]
+    public void Grounding_guard_forbids_treating_a_tag_count_as_a_finding()
+    {
+        // HPA-056: счётчик тега — не находка; агент не должен выдавать «активную рабочую область» без реально
+        // поднятой заметки. Правило обязано присутствовать в промпте автономного запуска.
+        var input = AutonomousAgentPromptBuilder.BuildRunInput(
+            Agent(),
+            continuity: null,
+            pendingReplies: Array.Empty<AutonomousAgentInboxEntry>(),
+            previousSummary: null);
+
+        Assert.Contains("A tag or facet COUNT is not a finding", input, StringComparison.Ordinal);
+        Assert.Contains("memory_recall actually returned at least one underlying note", input, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void No_cross_agent_section_when_there_are_no_notes()
     {
         var input = AutonomousAgentPromptBuilder.BuildRunInput(

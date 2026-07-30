@@ -10,5 +10,6 @@
 - For architecture and behavior decisions, prioritize implementation patterns from official Microsoft Agent Framework samples/ADR docs first, and only deviate with an explicit local reason.
 - In implementation comments/docs, include explicit source links to the exact MAF sample/ADR files used as reference (prefer repository paths + URL when useful).
 - Keep agent conversations transport-agnostic: Telegram is only one adapter, and future adapters such as Web UI must reuse the same dialogue/runtime/memory contracts.
+- For any frontend/Web UI modules in this repository, use TypeScript (`.ts`/`.tsx`) instead of JavaScript (`.js`/`.jsx`).
 - Do not store outbound system notifications as normal dialogue memory. For example, future camera alerts sent to Telegram should be event/notification records, not user-assistant turns that pollute conversational context.
 - Keep risky action approval domain-agnostic: Home Assistant, file writes/deletes, scripts and future tools should use the generic `Confirmation` layer instead of implementing separate approve/reject flows.

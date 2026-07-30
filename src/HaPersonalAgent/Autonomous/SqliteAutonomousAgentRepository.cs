@@ -106,6 +106,18 @@ public sealed class SqliteAutonomousAgentRepository : IAutonomousAgentRepository
                     capsule_updated_utc TEXT NULL,
                     updated_utc TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS autonomous_reply_anchors (
+                    chat_id INTEGER NOT NULL,
+                    message_id TEXT NOT NULL,
+                    agent_id TEXT NOT NULL,
+                    run_id TEXT NOT NULL,
+                    created_utc TEXT NOT NULL,
+                    PRIMARY KEY (chat_id, message_id, run_id)
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_autonomous_reply_anchors_lookup
+                ON autonomous_reply_anchors (chat_id, message_id);
                 """;
 
             await command.ExecuteNonQueryAsync(cancellationToken);
@@ -401,6 +413,84 @@ public sealed class SqliteAutonomousAgentRepository : IAutonomousAgentRepository
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken) ? ReadRun(reader) : null;
+    }
+
+    public async Task SaveReplyAnchorsAsync(
+        long chatId,
+        string agentId,
+        string runId,
+        IReadOnlyList<string> messageIds,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(agentId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(runId);
+        ArgumentNullException.ThrowIfNull(messageIds);
+
+        var ids = messageIds
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        if (ids.Length == 0)
+        {
+            return;
+        }
+
+        await InitializeAsync(cancellationToken);
+
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        await using var transaction = connection.BeginTransaction();
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        // Обзор дайджеста повторяется у всех агентов дайджеста, поэтому INSERT OR IGNORE — идемпотентно по ключу.
+        command.CommandText =
+            """
+            INSERT OR IGNORE INTO autonomous_reply_anchors (chat_id, message_id, agent_id, run_id, created_utc)
+            VALUES ($chatId, $messageId, $agentId, $runId, $createdUtc);
+            """;
+
+        var createdUtc = ToIsoString(DateTimeOffset.UtcNow);
+        foreach (var messageId in ids)
+        {
+            command.Parameters.Clear();
+            command.Parameters.AddWithValue("$chatId", chatId);
+            command.Parameters.AddWithValue("$messageId", messageId);
+            command.Parameters.AddWithValue("$agentId", agentId);
+            command.Parameters.AddWithValue("$runId", runId);
+            command.Parameters.AddWithValue("$createdUtc", createdUtc);
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<AutonomousReplyAnchorMatch>> FindReplyAnchorsAsync(
+        long chatId,
+        string messageId,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
+
+        await InitializeAsync(cancellationToken);
+
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            """
+            SELECT DISTINCT run_id, agent_id
+            FROM autonomous_reply_anchors
+            WHERE chat_id = $chatId AND message_id = $messageId;
+            """;
+        command.Parameters.AddWithValue("$chatId", chatId);
+        command.Parameters.AddWithValue("$messageId", messageId);
+
+        var matches = new List<AutonomousReplyAnchorMatch>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            matches.Add(new AutonomousReplyAnchorMatch(reader.GetString(0), reader.GetString(1)));
+        }
+
+        return matches;
     }
 
     public async Task EnqueueReplyAsync(

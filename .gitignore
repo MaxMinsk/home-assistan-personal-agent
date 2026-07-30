@@ -8,5 +8,6 @@ data/
 *.swp
 *.DS_Store
 References~/
+Notes~/
 references/
 sdks_comparision.md

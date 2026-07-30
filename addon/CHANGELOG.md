@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.15.2
+
+- **Fix: a reply to a background agent's brief could be answered by the chat instead of the agent.** When several scheduled agents woke in the same window and arrived as one consolidated digest, replying to the first agent — or to the shared overview, or to an earlier part of a long brief — could leak into the normal conversation, and the assistant answered it as if you were talking to it directly. Now every message of a brief/digest is a valid reply anchor, so your reply always reaches the right agent; and a reply to the shared digest overview (which can't say which agent you mean) gets a short "reply under the specific agent" nudge instead of leaking. (HPA-057.)
+- **The agent now reads memory across all your domains and writes to the configured one.** Long-term recall is no longer pinned to a single domain — the agent searches all of your memory (home, your software projects, kitchen, …) by default, so it stops missing notes that live in another domain, while durable writes still go to your configured `memory_mcp_domain`. This fixes the case where the agent couldn't see project notes and filled the gap with plausible-but-wrong content. (HPA-054.)
+- **No more mistaking a memory tag for a finding.** The tag-discovery tool is now scope-aware — it only lists facets you can actually retrieve — and a strict rule was added: a tag and its count are not evidence. The agent won't report a "work area" or a project, or save one to memory, unless it actually retrieved a real note behind that tag. This removes a class of confident-but-unfounded briefs. (HPA-055, HPA-056.)
+- Internal: new `autonomous_reply_anchors` table (migrated in automatically on existing installs) maps every delivered brief/digest message to its run for reply routing; memory tag discovery switched from the global, scope-blind `tags_list` to the scope-aware `notes_tags`; a fabricated "active work areas" paragraph that one research capsule had saved was retracted. Aligns with memory-mcp 0.68.0 (scope-restricted discovery, tag-filtered recall). HPA-054, HPA-055, HPA-056, HPA-057.
+
+
 ## 0.15.1
 
 - **A "Выполнить" button on every background agent in the roster.** You can now force-run any scheduled agent straight from the left list (it shows ⏳ while a run is in flight and ✓ right after triggering) — no need to open its Обзор tab. The run starts on the scheduler's next tick (within ~30s). Also fixes a bug where forcing a run did nothing for agents whose schedule is "вручную"; a manual agent now runs once when you press it and then goes back to idle. (HPA-052.)

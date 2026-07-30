@@ -124,11 +124,17 @@ public sealed class AutonomousAgentRunner : IAutonomousAgentRunner
             // соберёт результаты и отправит ОДИН сводный дайджест; сюда возвращаем payload для этого.
             if (deliverIndividually && _notifier is not null)
             {
-                var deliveredMessageId = await _notifier.DeliverAsync(definition, completed, output, proposedActions, cancellationToken);
-                if (!string.IsNullOrWhiteSpace(deliveredMessageId))
+                var anchor = await _notifier.DeliverAsync(definition, completed, output, proposedActions, cancellationToken);
+                if (!string.IsNullOrWhiteSpace(anchor?.DeliveredMessageId))
                 {
-                    completed = completed with { DeliveredMessageId = deliveredMessageId };
+                    completed = completed with { DeliveredMessageId = anchor.DeliveredMessageId };
                     await _repository.UpdateRunAsync(completed, cancellationToken);
+                }
+
+                // HPA-057: полная карта reply-якорей, чтобы ответ на любое сообщение брифа доехал до агента.
+                if (definition.DeliveryTelegramChatId is { } chatId && anchor?.AllMessageIds is { Count: > 0 } messageIds)
+                {
+                    await _repository.SaveReplyAnchorsAsync(chatId, definition.Id, completed.Id, messageIds, cancellationToken);
                 }
             }
 

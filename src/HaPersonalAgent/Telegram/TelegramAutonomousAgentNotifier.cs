@@ -46,7 +46,7 @@ public sealed class TelegramAutonomousAgentNotifier : IAutonomousAgentNotifier
         _logger = logger;
     }
 
-    public async Task<string?> DeliverAsync(
+    public async Task<AutonomousDigestAnchor?> DeliverAsync(
         AutonomousAgentDefinition definition,
         AutonomousAgentRun run,
         AutonomousRunOutput output,
@@ -83,6 +83,8 @@ public sealed class TelegramAutonomousAgentNotifier : IAutonomousAgentNotifier
         {
             var client = _clientFactory.Create(botToken);
             int? lastMessageId = null;
+            // HPA-057: собираем id ВСЕХ чанков брифа — reply может прилететь на любой из них, а не только на последний.
+            var allMessageIds = new List<string>();
             for (var index = 0; index < chunks.Count; index++)
             {
                 var isLast = index == chunks.Count - 1;
@@ -105,6 +107,8 @@ public sealed class TelegramAutonomousAgentNotifier : IAutonomousAgentNotifier
                 {
                     lastMessageId = await client.SendMessageWithIdAsync(chatId, chunks[index], cancellationToken);
                 }
+
+                allMessageIds.Add(lastMessageId.Value.ToString(CultureInfo.InvariantCulture));
             }
 
             // HPA-035: предложенные действия идут ОТДЕЛЬНЫМИ сообщениями с кнопками Одобрить/Отклонить — так якорь
@@ -120,7 +124,10 @@ public sealed class TelegramAutonomousAgentNotifier : IAutonomousAgentNotifier
                 chunks.Count,
                 lastMessageId);
 
-            return lastMessageId?.ToString(CultureInfo.InvariantCulture);
+            return new AutonomousDigestAnchor(
+                run.Id,
+                lastMessageId?.ToString(CultureInfo.InvariantCulture),
+                allMessageIds);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -180,16 +187,29 @@ public sealed class TelegramAutonomousAgentNotifier : IAutonomousAgentNotifier
             try
             {
                 var overview = BuildDigestOverview(items, connections);
+
+                // HPA-057: обзор дайджеста общий для всех агентов группы. Запоминаем его id(ы), чтобы ответ на обзор
+                // не утёк в интерактивный диалог — он сматчится сразу на несколько прогонов, и петля переспросит, кому.
+                var overviewMessageIds = new List<string>();
                 foreach (var chunk in AutonomousAgentBriefFormatter.Chunk(overview))
                 {
-                    await client.SendMessageWithIdAsync(chatId, chunk, cancellationToken);
+                    var overviewMessageId = await client.SendMessageWithIdAsync(chatId, chunk, cancellationToken);
+                    overviewMessageIds.Add(overviewMessageId.ToString(CultureInfo.InvariantCulture));
                 }
 
                 foreach (var delivery in items)
                 {
                     var anchorMessageId = await SendQuestionsTailAsync(client, chatId, delivery, cancellationToken);
                     await SendProposedActionsAsync(client, chatId, delivery.ProposedActions, cancellationToken);
-                    anchors.Add(new AutonomousDigestAnchor(delivery.Run.Id, anchorMessageId));
+
+                    // Все id, относящиеся к этому агенту: общий обзор + его собственный хвост с вопросами (если был).
+                    var allMessageIds = new List<string>(overviewMessageIds);
+                    if (anchorMessageId is not null)
+                    {
+                        allMessageIds.Add(anchorMessageId);
+                    }
+
+                    anchors.Add(new AutonomousDigestAnchor(delivery.Run.Id, anchorMessageId, allMessageIds));
                 }
 
                 await RecordNotificationAsync(items[0].Definition, items[0].Run, chatId, overview, cancellationToken);

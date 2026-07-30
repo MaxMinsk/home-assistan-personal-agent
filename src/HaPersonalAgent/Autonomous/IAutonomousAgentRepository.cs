@@ -43,9 +43,29 @@ public interface IAutonomousAgentRepository
     /// <summary>Есть ли у агента незавершённый запуск — планировщик не должен стартовать поверх идущего.</summary>
     Task<bool> HasRunningRunAsync(string agentId, CancellationToken cancellationToken);
 
-    /// <summary>Ищет запуск по id доставленного сообщения — так Telegram-reply сопоставляется с агентом (HPA-032).</summary>
+    /// <summary>Ищет запуск по id доставленного сообщения — так Telegram-reply сопоставляется с агентом (HPA-032). Легаси-путь для запусков без reply-якорей.</summary>
     Task<AutonomousAgentRun?> FindRunByDeliveredMessageAsync(
         string deliveredMessageId,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// HPA-057: сохраняет reply-якоря — все id сообщений брифа/дайджеста этого прогона в этом чате, чтобы reply на
+    /// ЛЮБОЕ из них сопоставился с агентом (а общий обзор дайджеста — со всеми агентами дайджеста). Идемпотентно.
+    /// </summary>
+    Task SaveReplyAnchorsAsync(
+        long chatId,
+        string agentId,
+        string runId,
+        IReadOnlyList<string> messageIds,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// HPA-057: находит все прогоны, которым принадлежит это сообщение в этом чате. Пусто — не наш бриф (ответ уйдёт
+    /// в обычный диалог); один агент — точный ответ; несколько (обзор дайджеста) — неоднозначно, надо уточнить.
+    /// </summary>
+    Task<IReadOnlyList<AutonomousReplyAnchorMatch>> FindReplyAnchorsAsync(
+        long chatId,
+        string messageId,
         CancellationToken cancellationToken);
 
     // --- Inbox ответов пользователя ---

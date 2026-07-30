@@ -2,7 +2,9 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using HaPersonalAgent.Confirmation;
+using HaPersonalAgent.Configuration;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace HaPersonalAgent.Memory;
 
@@ -17,18 +19,22 @@ namespace HaPersonalAgent.Memory;
 public sealed class MemoryMcpSaveActionExecutor : IConfirmationActionExecutor
 {
     public const string MemoryMcpSaveActionKind = "memory_mcp_save";
-    public const string MemoryDomain = "home";
     public const string NoteType = "fact";
 
     private const int MaxStatementLength = 600;
     private const int MaxSlugLength = 48;
 
     private readonly IMemoryMcpClient _memoryClient;
+    private readonly IOptions<MemoryMcpOptions> _options;
     private readonly ILogger<MemoryMcpSaveActionExecutor> _logger;
 
-    public MemoryMcpSaveActionExecutor(IMemoryMcpClient memoryClient, ILogger<MemoryMcpSaveActionExecutor> logger)
+    public MemoryMcpSaveActionExecutor(
+        IMemoryMcpClient memoryClient,
+        IOptions<MemoryMcpOptions> options,
+        ILogger<MemoryMcpSaveActionExecutor> logger)
     {
         _memoryClient = memoryClient;
+        _options = options;
         _logger = logger;
     }
 
@@ -63,7 +69,10 @@ public sealed class MemoryMcpSaveActionExecutor : IConfirmationActionExecutor
                 "notes_upsert",
                 new Dictionary<string, object?>
                 {
-                    ["domain"] = MemoryDomain,
+                    // HPA-054: пишем в НАСТРОЕННЫЙ домен/проект (memory_mcp_domain/project), а не в хардкод "home",
+                    // чтобы сохранённое лежало там же, где проекты владельца, и находилось кросс-доменным поиском.
+                    ["domain"] = _options.Value.Domain,
+                    ["project"] = _options.Value.Project,
                     ["type"] = NoteType,
                     ["dedupKey"] = dedupKey,
                     ["title"] = Truncate(statement, 80),
@@ -91,7 +100,7 @@ public sealed class MemoryMcpSaveActionExecutor : IConfirmationActionExecutor
             var resultJson = JsonSerializer.Serialize(new
             {
                 action = MemoryMcpSaveActionKind,
-                domain = MemoryDomain,
+                domain = _options.Value.Domain,
                 type = NoteType,
                 dedupKey,
                 saved = true,

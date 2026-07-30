@@ -381,6 +381,19 @@ public class AutonomousAgentSchedulerTests
             CancellationToken cancellationToken) =>
             Task.FromResult(_runs.FirstOrDefault(run => run.DeliveredMessageId == deliveredMessageId));
 
+        public Task SaveReplyAnchorsAsync(
+            long chatId,
+            string agentId,
+            string runId,
+            IReadOnlyList<string> messageIds,
+            CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task<IReadOnlyList<AutonomousReplyAnchorMatch>> FindReplyAnchorsAsync(
+            long chatId,
+            string messageId,
+            CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<AutonomousReplyAnchorMatch>>(Array.Empty<AutonomousReplyAnchorMatch>());
+
         public Task EnqueueReplyAsync(AutonomousAgentInboxEntry entry, CancellationToken cancellationToken)
         {
             _inbox.Add(entry);
