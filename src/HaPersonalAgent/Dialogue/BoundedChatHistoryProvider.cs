@@ -10,10 +10,10 @@ namespace HaPersonalAgent.Dialogue;
 /// <summary>
 /// What: bounded recent-window provider whose long-term recall is served by Memory MCP (HPA-005).
 /// Why: the short window of recent turns stays in conversation_messages; the local hash-vector store is
-/// retired, so long-term recall now comes from Memory MCP (durable notes in the `home` domain) when configured.
-/// How: loads the recent window from the local store, optionally injects a recall block from a Memory MCP
-/// notes_search (best-effort, bounded timeout, never throws), and trims the window after a turn. The rolling
-/// summary remains the always-present long-term context.
+/// retired, so long-term recall now comes from Memory MCP (durable notes across the owner's domains) when configured.
+/// How: loads the recent window from the local store, optionally injects a recall block from a cross-domain
+/// Memory MCP notes_search (best-effort, bounded timeout, never throws — HPA-058), and trims the window after
+/// a turn. The rolling summary remains the always-present long-term context.
 /// References: MAF AgentWithMemory_Step05_BoundedChatHistory (bounded window) + Agent_Step22_MemorySearch (recall layer).
 /// </summary>
 public sealed class BoundedChatHistoryProvider
@@ -99,21 +99,7 @@ public sealed class BoundedChatHistoryProvider
 
             var result = await _memoryMcpClient.CallToolAsync(
                 "notes_search",
-                new Dictionary<string, object?>
-                {
-                    // Scope by domain only. Every note in the user's `home` domain is durable
-                    // personal context worth recalling (imported seed lists, pets, property,
-                    // agent-saved facts). Do NOT additionally require a marker tag: the user's
-                    // imported notes carry their own facets (crop:pepper, form:seeds, ...) and
-                    // never the agent tag, so a tag filter (notes_search ANDs every tag) hides
-                    // almost the entire store and recall silently returns nothing.
-                    ["domain"] = "home",
-                    // notes_search ANDs query tokens, so the raw message ("сколько у меня перцев?")
-                    // requires function words that never appear in notes and returns nothing. Reduce
-                    // it to content tokens with prefix matching (see MemoryRecallQueryBuilder).
-                    ["query"] = MemoryRecallQueryBuilder.Build(query),
-                    ["limit"] = DefaultRecallTopK,
-                },
+                BuildRecallArguments(query),
                 timeout.Token);
 
             if (result.IsError || string.IsNullOrWhiteSpace(result.Text))
@@ -139,6 +125,29 @@ public sealed class BoundedChatHistoryProvider
             return (null, 0);
         }
     }
+
+    /// <summary>
+    /// Что: аргументы notes_search для авто-recall перед вызовом модели.
+    /// Зачем: HPA-058 — домен здесь был захардкожен на "home", тогда как записи после HPA-054 идут в
+    /// НАСТРОЕННЫЙ memory_mcp_domain (по умолчанию development). Агент писал в один домен, а
+    /// автоматически читал из другого, поэтому сохранённый через /approve факт авто-recall не находил.
+    /// Как: ищем КРОСС-ДОМЕННО, как это по умолчанию делает инструмент memory_recall. Долгий контекст
+    /// владельца размазан по доменам (личное — в home, факты агента — в настроенном домене), поэтому
+    /// любой одиночный домен систематически что-то прячет. memory_mcp_domain остаётся целью ЗАПИСИ:
+    /// в HPA-054 туда и начали писать именно ради того, чтобы находилось кросс-доменным поиском.
+    /// </summary>
+    internal static Dictionary<string, object?> BuildRecallArguments(string query) =>
+        new()
+        {
+            // notes_search ANDs query tokens, so the raw message ("сколько у меня перцев?")
+            // requires function words that never appear in notes and returns nothing. Reduce
+            // it to content tokens with prefix matching (see MemoryRecallQueryBuilder).
+            ["query"] = MemoryRecallQueryBuilder.Build(query),
+            ["limit"] = DefaultRecallTopK,
+            // Маркерный тег НЕ добавляем: notes_search требует ВСЕ переданные теги сразу, а
+            // импортированные заметки владельца несут свои фасеты (crop:pepper, form:seeds…) и
+            // никогда не несут тег агента — с тегом recall молча возвращал бы пусто.
+        };
 
     private static int CountHits(string searchResultJson)
     {

@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using HaPersonalAgent.Agent;
 using HaPersonalAgent.Dialogue;
+using HaPersonalAgent.Identity;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -26,6 +27,9 @@ public static class WebDialogueEndpoints
         endpoints.MapGet("/api/dialogue/context", HandleContextAsync);
         endpoints.MapGet("/api/dialogue/history", HandleHistoryAsync);
         endpoints.MapGet("/api/dialogue/summary", HandleSummaryAsync);
+        endpoints.MapGet("/api/dialogue/summary/versions", HandleSummaryVersionsAsync);
+        endpoints.MapPost("/api/dialogue/summary/rollback", HandleSummaryRollbackAsync);
+        endpoints.MapGet("/api/dialogue/identity", HandleIdentity);
         endpoints.MapPost("/api/dialogue/reset", HandleResetAsync);
 
         return endpoints;
@@ -34,6 +38,7 @@ public static class WebDialogueEndpoints
     private static async Task<IResult> HandleTurnAsync(
         DialogueTurnRequest? request,
         DialogueService dialogue,
+        HttpContext httpContext,
         CancellationToken cancellationToken)
     {
         if (!TryValidateTurn(request, out var conversationId, out var text, out var error))
@@ -41,8 +46,10 @@ public static class WebDialogueEndpoints
             return Results.BadRequest(new { error });
         }
 
-        var conversation = WebDialogueTransport.CreateConversation(conversationId, request!.ParticipantId);
-        var profile = WebDialogueTransport.ResolveExecutionProfile(request.Profile);
+        var conversation = WebDialogueTransport.CreateConversation(
+            conversationId,
+            WebDialogueTransport.ResolveSubject(httpContext));
+        var profile = WebDialogueTransport.ResolveExecutionProfile(request!.Profile);
         var dialogueRequest = DialogueRequest.Create(conversation, text, correlationId: null, profile);
         var response = await dialogue.SendUserMessageAsync(dialogueRequest, cancellationToken);
 
@@ -62,8 +69,10 @@ public static class WebDialogueEndpoints
             return Results.BadRequest(new { error });
         }
 
-        var conversation = WebDialogueTransport.CreateConversation(conversationId, request!.ParticipantId);
-        var profile = WebDialogueTransport.ResolveExecutionProfile(request.Profile);
+        var conversation = WebDialogueTransport.CreateConversation(
+            conversationId,
+            WebDialogueTransport.ResolveSubject(httpContext));
+        var profile = WebDialogueTransport.ResolveExecutionProfile(request!.Profile);
 
         var response = httpContext.Response;
         response.Headers.ContentType = "text/event-stream";
@@ -117,16 +126,13 @@ public static class WebDialogueEndpoints
 
     private static async Task<IResult> HandleContextAsync(
         string? conversationId,
-        string? participantId,
         DialogueService dialogue,
+        HttpContext httpContext,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(conversationId))
-        {
-            return Results.BadRequest(new { error = "conversationId is required." });
-        }
-
-        var conversation = WebDialogueTransport.CreateConversation(conversationId, participantId);
+        var conversation = WebDialogueTransport.CreateConversation(
+            conversationId,
+            WebDialogueTransport.ResolveSubject(httpContext));
         var snapshot = await dialogue.GetContextSnapshotAsync(conversation, cancellationToken);
 
         return Results.Json(snapshot, JsonOptions);
@@ -134,16 +140,13 @@ public static class WebDialogueEndpoints
 
     private static async Task<IResult> HandleHistoryAsync(
         string? conversationId,
-        string? participantId,
         DialogueService dialogue,
+        HttpContext httpContext,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(conversationId))
-        {
-            return Results.BadRequest(new { error = "conversationId is required." });
-        }
-
-        var conversation = WebDialogueTransport.CreateConversation(conversationId, participantId);
+        var conversation = WebDialogueTransport.CreateConversation(
+            conversationId,
+            WebDialogueTransport.ResolveSubject(httpContext));
         var messages = await dialogue.GetRecentMessagesAsync(conversation, cancellationToken);
 
         var response = messages
@@ -158,16 +161,13 @@ public static class WebDialogueEndpoints
 
     private static async Task<IResult> HandleSummaryAsync(
         string? conversationId,
-        string? participantId,
         DialogueService dialogue,
+        HttpContext httpContext,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(conversationId))
-        {
-            return Results.BadRequest(new { error = "conversationId is required." });
-        }
-
-        var conversation = WebDialogueTransport.CreateConversation(conversationId, participantId);
+        var conversation = WebDialogueTransport.CreateConversation(
+            conversationId,
+            WebDialogueTransport.ResolveSubject(httpContext));
         var summary = await dialogue.GetPersistedSummaryAsync(conversation, cancellationToken);
 
         var response = summary is null
@@ -185,17 +185,85 @@ public static class WebDialogueEndpoints
     private static async Task<IResult> HandleResetAsync(
         DialogueResetRequest? request,
         DialogueService dialogue,
+        HttpContext httpContext,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(request?.ConversationId))
-        {
-            return Results.BadRequest(new { error = "conversationId is required." });
-        }
-
-        var conversation = WebDialogueTransport.CreateConversation(request.ConversationId, request.ParticipantId);
+        var conversation = WebDialogueTransport.CreateConversation(
+            request?.ConversationId,
+            WebDialogueTransport.ResolveSubject(httpContext));
         await dialogue.ResetAsync(conversation, cancellationToken);
 
         return Results.Json(new DialogueResetResponse(true), JsonOptions);
+    }
+
+    private static async Task<IResult> HandleSummaryVersionsAsync(
+        string? conversationId,
+        DialogueService dialogue,
+        HttpContext httpContext,
+        CancellationToken cancellationToken)
+    {
+        var conversation = WebDialogueTransport.CreateConversation(
+            conversationId,
+            WebDialogueTransport.ResolveSubject(httpContext));
+        var versions = await dialogue.GetSummaryVersionsAsync(
+            conversation,
+            DialogueService.MaxSummaryVersionHistory,
+            cancellationToken);
+
+        var response = versions
+            .Select(version => new DialogueSummaryVersionItem(
+                version.SummaryVersion,
+                version.Summary,
+                version.SourceLastMessageId,
+                version.RefreshReason,
+                version.CreatedAtUtc.ToString("O", System.Globalization.CultureInfo.InvariantCulture)))
+            .ToList();
+
+        return Results.Json(response, JsonOptions);
+    }
+
+    private static async Task<IResult> HandleSummaryRollbackAsync(
+        DialogueSummaryRollbackRequest? request,
+        DialogueService dialogue,
+        HttpContext httpContext,
+        CancellationToken cancellationToken)
+    {
+        var conversation = WebDialogueTransport.CreateConversation(
+            request?.ConversationId,
+            WebDialogueTransport.ResolveSubject(httpContext));
+        var result = await dialogue.RollbackPersistedSummaryAsync(
+            conversation,
+            request?.Version ?? 0,
+            cancellationToken);
+
+        return Results.Json(
+            new DialogueSummaryRollbackResponse(
+                result.IsUpdated,
+                result.Message,
+                result.Summary?.SummaryVersion ?? 0),
+            JsonOptions);
+    }
+
+    /// <summary>
+    /// Что: кто вошёл в панель по версии Home Assistant.
+    /// Зачем: HPA-059 — subject берётся из заголовка Ingress, и владельцу нужно видеть свой HA user id,
+    /// чтобы вписать его в настройку telegram_user_links и свести Telegram с вебом в одну сессию.
+    /// Как: отдаёт id/имя из заголовков (имя не гарантировано) и вычисленный subject.
+    /// </summary>
+    private static IResult HandleIdentity(HttpContext httpContext)
+    {
+        var headers = httpContext.Request.Headers;
+        var userId = headers[DialogueSubjectResolver.HomeAssistantUserIdHeader].FirstOrDefault();
+        var userName = headers[DialogueSubjectResolver.HomeAssistantUserNameHeader].FirstOrDefault();
+        var displayName = headers[DialogueSubjectResolver.HomeAssistantDisplayNameHeader].FirstOrDefault();
+
+        return Results.Json(
+            new DialogueIdentityResponse(
+                WebDialogueTransport.ResolveSubject(httpContext),
+                userId,
+                displayName ?? userName,
+                IsHomeAssistantUser: !string.IsNullOrWhiteSpace(userId)),
+            JsonOptions);
     }
 
     private static bool TryValidateTurn(
@@ -204,14 +272,9 @@ public static class WebDialogueEndpoints
         out string text,
         out string error)
     {
+        // conversationId больше НЕ ключ памяти (HPA-059) — это лишь метка канала, поэтому он необязателен.
         conversationId = request?.ConversationId?.Trim() ?? string.Empty;
         text = request?.Text?.Trim() ?? string.Empty;
-
-        if (string.IsNullOrWhiteSpace(conversationId))
-        {
-            error = "conversationId is required.";
-            return false;
-        }
 
         if (string.IsNullOrWhiteSpace(text))
         {

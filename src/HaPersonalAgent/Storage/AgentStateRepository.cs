@@ -14,6 +14,9 @@ public sealed class AgentStateRepository
 {
     private const string TelegramUpdateOffsetKey = "telegram.update_offset";
 
+    /// <summary>Сколько версий summary хранить на разговор (HPA-060): хватает на откат, но база не растёт бесконечно.</summary>
+    private const int MaxSummaryVersionsPerConversation = 10;
+
     private readonly SqliteConnectionFactory _connectionFactory;
     private readonly SemaphoreSlim _initializationLock = new(1, 1);
     private bool _initialized;
@@ -66,6 +69,21 @@ public sealed class AgentStateRepository
                     source_last_message_id INTEGER NOT NULL,
                     summary_version INTEGER NOT NULL
                 );
+
+                -- HPA-060: append-only история версий summary. Без неё одна плохая свёртка необратимо
+                -- стирала долгую память: в conversation_summary лежит только текущий текст.
+                CREATE TABLE IF NOT EXISTS conversation_summary_versions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    conversation_key TEXT NOT NULL,
+                    summary TEXT NOT NULL,
+                    summary_version INTEGER NOT NULL,
+                    source_last_message_id INTEGER NOT NULL,
+                    refresh_reason TEXT NULL,
+                    created_utc TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_conversation_summary_versions_key_id
+                ON conversation_summary_versions (conversation_key, id);
 
                 CREATE TABLE IF NOT EXISTS raw_events (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -125,12 +143,56 @@ public sealed class AgentStateRepository
                 """;
 
             await command.ExecuteNonQueryAsync(cancellationToken);
+
+            // HPA-061: колонка добавлена позже — для уже существующих /data баз доводим схему миграцией
+            // (CREATE TABLE IF NOT EXISTS новую колонку в старую таблицу не добавит). Пока она NULL,
+            // все накопленные сообщения считаются активными — ровно как было до архивации.
+            await EnsureColumnAsync(
+                connection,
+                table: "conversation_messages",
+                column: "archived_utc",
+                columnDefinition: "TEXT NULL",
+                cancellationToken);
+
             _initialized = true;
         }
         finally
         {
             _initializationLock.Release();
         }
+    }
+
+    /// <summary>
+    /// Что: идемпотентно добавляет колонку в существующую таблицу.
+    /// Зачем: базы в /data переживают обновления аддона, а CREATE TABLE IF NOT EXISTS новую колонку в уже
+    /// созданную таблицу не добавит — без миграции старая база падала бы на первом же запросе.
+    /// Как: смотрит PRAGMA table_info и делает ALTER TABLE только когда колонки действительно нет.
+    /// </summary>
+    private static async Task EnsureColumnAsync(
+        SqliteConnection connection,
+        string table,
+        string column,
+        string columnDefinition,
+        CancellationToken cancellationToken)
+    {
+        await using var pragma = connection.CreateCommand();
+        pragma.CommandText = $"PRAGMA table_info({table});";
+
+        await using (var reader = await pragma.ExecuteReaderAsync(cancellationToken))
+        {
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                // В table_info имя колонки — во втором столбце (индекс 1).
+                if (string.Equals(reader.GetString(1), column, StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+            }
+        }
+
+        await using var alter = connection.CreateCommand();
+        alter.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {columnDefinition};";
+        await alter.ExecuteNonQueryAsync(cancellationToken);
     }
 
     public async Task<long?> GetTelegramUpdateOffsetAsync(CancellationToken cancellationToken)
@@ -249,6 +311,7 @@ public sealed class AgentStateRepository
                 SELECT id, role, content, created_utc
                 FROM conversation_messages
                 WHERE conversation_key = $conversationKey
+                  AND archived_utc IS NULL
                 ORDER BY id DESC
                 LIMIT $limit
             )
@@ -284,7 +347,8 @@ public sealed class AgentStateRepository
             """
             SELECT COUNT(*)
             FROM conversation_messages
-            WHERE conversation_key = $conversationKey;
+            WHERE conversation_key = $conversationKey
+              AND archived_utc IS NULL;
             """;
         command.Parameters.AddWithValue("$conversationKey", conversationKey);
 
@@ -295,6 +359,57 @@ public sealed class AgentStateRepository
         }
 
         return Convert.ToInt32(value, CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// Что: сколько сообщений этого разговора уехало в архив.
+    /// Зачем: HPA-061 — окно перестало уничтожать сообщения, и владельцу нужно видеть, что «за окном» история
+    /// не пропала, а лежит рядом. Раньше счётчик в Context-вкладке молча падал до размера окна.
+    /// </summary>
+    public async Task<int> GetArchivedConversationMessageCountAsync(
+        string conversationKey,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(conversationKey);
+
+        await InitializeAsync(cancellationToken);
+
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            """
+            SELECT COUNT(*)
+            FROM conversation_messages
+            WHERE conversation_key = $conversationKey
+              AND archived_utc IS NOT NULL;
+            """;
+        command.Parameters.AddWithValue("$conversationKey", conversationKey);
+
+        var value = await command.ExecuteScalarAsync(cancellationToken);
+        return value is null or DBNull ? 0 : Convert.ToInt32(value, CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// Что: удаляет события журнала старше указанной даты и возвращает их число.
+    /// Зачем: HPA-061 — raw_events append-only и до сих пор не чистился вообще, а база живёт в /data на
+    /// SD-карте. Политика при этом ОСОЗНАННО выключена по умолчанию: журнал — полный транскрипт и источник
+    /// истины для будущей пересборки памяти, поэтому резать его молча нельзя.
+    /// </summary>
+    public async Task<int> DeleteRawEventsOlderThanAsync(
+        DateTimeOffset cutoffUtc,
+        CancellationToken cancellationToken)
+    {
+        await InitializeAsync(cancellationToken);
+
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            """
+            DELETE FROM raw_events WHERE created_utc < $cutoffUtc;
+            """;
+        command.Parameters.AddWithValue("$cutoffUtc", cutoffUtc.ToString("O", CultureInfo.InvariantCulture));
+
+        return await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     public async Task AppendRawEventsAsync(
@@ -641,9 +756,133 @@ public sealed class AgentStateRepository
         return summaries;
     }
 
+    /// <summary>
+    /// Что: все conversation_key, под которыми в базе есть диалоговые данные, с признаком последней активности.
+    /// Зачем: HPA-059 — после перехода на subject-ключи нужно найти историю, накопленную под старой схемой
+    /// ("{transport}:{conversationId}:{participantId}"), чтобы перенести её, а не бросить недостижимой.
+    /// Как: объединяет ключи из сообщений и summary; LastMessageId (0, если сообщений нет) позволяет выбрать
+    /// самый живой из нескольких legacy-разговоров.
+    /// </summary>
+    public async Task<IReadOnlyList<ConversationKeyActivity>> GetConversationKeyActivityAsync(
+        CancellationToken cancellationToken)
+    {
+        await InitializeAsync(cancellationToken);
+
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            """
+            SELECT conversation_key,
+                   MAX(last_message_id) AS last_message_id,
+                   MAX(message_count) AS message_count
+            FROM (
+                SELECT conversation_key,
+                       MAX(id) AS last_message_id,
+                       COUNT(*) AS message_count
+                FROM conversation_messages
+                GROUP BY conversation_key
+                UNION ALL
+                SELECT conversation_key, 0 AS last_message_id, 0 AS message_count
+                FROM conversation_summary
+            )
+            GROUP BY conversation_key
+            ORDER BY last_message_id DESC, conversation_key ASC;
+            """;
+
+        var activity = new List<ConversationKeyActivity>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            activity.Add(new ConversationKeyActivity(
+                reader.GetString(0),
+                reader.GetInt64(1),
+                reader.GetInt32(2)));
+        }
+
+        return activity;
+    }
+
+    /// <summary>
+    /// Что: перенос всех диалоговых данных с одного conversation_key на другой.
+    /// Зачем: HPA-059 — одноразовое «усыновление» истории, накопленной до перехода на subject-ключи.
+    /// Как: в одной транзакции переписывает ключ в сообщениях, summary, журнале событий и подтверждениях.
+    /// Summary переносится только если у цели её ещё нет: цель — не потерять существующую память, а не
+    /// перезаписать её. Возвращает число перенесённых сообщений.
+    /// </summary>
+    public async Task<int> RenameConversationKeyAsync(
+        string fromConversationKey,
+        string toConversationKey,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(fromConversationKey);
+        ArgumentException.ThrowIfNullOrWhiteSpace(toConversationKey);
+
+        if (string.Equals(fromConversationKey, toConversationKey, StringComparison.Ordinal))
+        {
+            return 0;
+        }
+
+        await InitializeAsync(cancellationToken);
+
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        await using var transaction = connection.BeginTransaction();
+
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText =
+            """
+            UPDATE conversation_messages
+            SET conversation_key = $to
+            WHERE conversation_key = $from;
+            """;
+        command.Parameters.AddWithValue("$from", fromConversationKey);
+        command.Parameters.AddWithValue("$to", toConversationKey);
+        var movedMessages = await command.ExecuteNonQueryAsync(cancellationToken);
+
+        // Summary у цели уже может существовать (например, человек успел поговорить под новым ключом) —
+        // тогда старую не тянем, иначе PRIMARY KEY conversation_key даст конфликт, а свежая память пропадёт.
+        command.CommandText =
+            """
+            UPDATE conversation_summary
+            SET conversation_key = $to
+            WHERE conversation_key = $from
+              AND NOT EXISTS (SELECT 1 FROM conversation_summary WHERE conversation_key = $to);
+            """;
+        await command.ExecuteNonQueryAsync(cancellationToken);
+
+        command.CommandText =
+            """
+            DELETE FROM conversation_summary WHERE conversation_key = $from;
+            """;
+        await command.ExecuteNonQueryAsync(cancellationToken);
+
+        command.CommandText =
+            """
+            UPDATE raw_events SET conversation_key = $to WHERE conversation_key = $from;
+            """;
+        await command.ExecuteNonQueryAsync(cancellationToken);
+
+        command.CommandText =
+            """
+            UPDATE pending_confirmations SET conversation_key = $to WHERE conversation_key = $from;
+            """;
+        await command.ExecuteNonQueryAsync(cancellationToken);
+
+        command.CommandText =
+            """
+            UPDATE confirmation_audit SET conversation_key = $to WHERE conversation_key = $from;
+            """;
+        await command.ExecuteNonQueryAsync(cancellationToken);
+
+        await transaction.CommitAsync(cancellationToken);
+
+        return movedMessages;
+    }
+
     public async Task UpsertConversationSummaryAsync(
         ConversationSummaryMemory summaryMemory,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? refreshReason = null)
     {
         ArgumentNullException.ThrowIfNull(summaryMemory);
         ArgumentException.ThrowIfNullOrWhiteSpace(summaryMemory.ConversationKey);
@@ -684,6 +923,123 @@ public sealed class AgentStateRepository
         command.Parameters.AddWithValue("$updatedUtc", summaryMemory.UpdatedAtUtc.ToString("O", CultureInfo.InvariantCulture));
         command.Parameters.AddWithValue("$sourceLastMessageId", summaryMemory.SourceLastMessageId);
         command.Parameters.AddWithValue("$summaryVersion", summaryMemory.SummaryVersion);
+
+        await command.ExecuteNonQueryAsync(cancellationToken);
+
+        await AppendSummaryVersionAsync(connection, summaryMemory, refreshReason, cancellationToken);
+    }
+
+    /// <summary>
+    /// Что: дописывает версию в историю и подрезает её до последних <see cref="MaxSummaryVersionsPerConversation"/>.
+    /// Зачем: HPA-060 — история нужна, чтобы можно было посмотреть, что изменилось, и откатиться после
+    /// неудачной свёртки; но расти без конца она не должна, база живёт на SD-карте.
+    /// Как: пишет строку с тем же текстом/версией, что попали в conversation_summary, и удаляет всё, что
+    /// старше последних K по этому разговору. Дубли по тексту сюда не доходят: DialogueService зовёт upsert
+    /// с новым текстом, а при неизменившемся только двигает source_last_message_id.
+    /// </summary>
+    private static async Task AppendSummaryVersionAsync(
+        SqliteConnection connection,
+        ConversationSummaryMemory summaryMemory,
+        string? refreshReason,
+        CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            """
+            INSERT INTO conversation_summary_versions (
+                conversation_key,
+                summary,
+                summary_version,
+                source_last_message_id,
+                refresh_reason,
+                created_utc)
+            VALUES (
+                $conversationKey,
+                $summary,
+                $summaryVersion,
+                $sourceLastMessageId,
+                $refreshReason,
+                $createdUtc);
+
+            DELETE FROM conversation_summary_versions
+            WHERE conversation_key = $conversationKey
+              AND id NOT IN (
+                  SELECT id
+                  FROM conversation_summary_versions
+                  WHERE conversation_key = $conversationKey
+                  ORDER BY id DESC
+                  LIMIT $maxVersions
+              );
+            """;
+        command.Parameters.AddWithValue("$conversationKey", summaryMemory.ConversationKey);
+        command.Parameters.AddWithValue("$summary", summaryMemory.Summary);
+        command.Parameters.AddWithValue("$summaryVersion", summaryMemory.SummaryVersion);
+        command.Parameters.AddWithValue("$sourceLastMessageId", summaryMemory.SourceLastMessageId);
+        command.Parameters.AddWithValue("$refreshReason", (object?)refreshReason ?? DBNull.Value);
+        command.Parameters.AddWithValue("$createdUtc", summaryMemory.UpdatedAtUtc.ToString("O", CultureInfo.InvariantCulture));
+        command.Parameters.AddWithValue("$maxVersions", MaxSummaryVersionsPerConversation);
+
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    /// <summary>История версий summary, свежие первыми (HPA-060).</summary>
+    public async Task<IReadOnlyList<ConversationSummaryVersion>> GetConversationSummaryVersionsAsync(
+        string conversationKey,
+        int limit,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(conversationKey);
+
+        await InitializeAsync(cancellationToken);
+
+        var normalizedLimit = Math.Clamp(limit, 1, MaxSummaryVersionsPerConversation);
+
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            """
+            SELECT id, conversation_key, summary, summary_version, source_last_message_id, refresh_reason, created_utc
+            FROM conversation_summary_versions
+            WHERE conversation_key = $conversationKey
+            ORDER BY id DESC
+            LIMIT $limit;
+            """;
+        command.Parameters.AddWithValue("$conversationKey", conversationKey);
+        command.Parameters.AddWithValue("$limit", normalizedLimit);
+
+        var versions = new List<ConversationSummaryVersion>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            versions.Add(new ConversationSummaryVersion(
+                reader.GetInt64(0),
+                reader.GetString(1),
+                reader.GetString(2),
+                reader.GetInt32(3),
+                reader.GetInt64(4),
+                reader.IsDBNull(5) ? null : reader.GetString(5),
+                DateTimeOffset.Parse(reader.GetString(6), CultureInfo.InvariantCulture)));
+        }
+
+        return versions;
+    }
+
+    /// <summary>Удаляет историю версий вместе с самой summary (используется при полном сбросе контекста).</summary>
+    public async Task ClearConversationSummaryVersionsAsync(
+        string conversationKey,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(conversationKey);
+
+        await InitializeAsync(cancellationToken);
+
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            """
+            DELETE FROM conversation_summary_versions WHERE conversation_key = $conversationKey;
+            """;
+        command.Parameters.AddWithValue("$conversationKey", conversationKey);
 
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
@@ -757,6 +1113,15 @@ public sealed class AgentStateRepository
         await transaction.CommitAsync(cancellationToken);
     }
 
+    /// <summary>
+    /// Что: сводит окно диалога к последним N сообщениям, АРХИВИРУЯ лишние, а не удаляя их.
+    /// Зачем: HPA-061 — раньше это был DELETE, и всё, что выходило за окно, существовало дальше только в
+    /// пересказе внутри summary. Если свёртка теряла факт или врала, восстановить его было неоткуда, а сама
+    /// свёртка рекурсивная — ошибка переносилась во все следующие версии.
+    /// Как: проставляет archived_utc всем, кроме последних N активных. Чтение окна берёт только активные,
+    /// поэтому поведение контекста не меняется, а история остаётся в базе и доступна для будущей пересборки.
+    /// Идемпотентно: уже архивные строки повторно не трогаются.
+    /// </summary>
     public async Task TrimConversationMessagesAsync(
         string conversationKey,
         int maxMessages,
@@ -768,15 +1133,18 @@ public sealed class AgentStateRepository
 
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
         await using var command = connection.CreateCommand();
+        command.Parameters.AddWithValue("$conversationKey", conversationKey);
+        command.Parameters.AddWithValue("$archivedUtc", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
 
         if (maxMessages <= 0)
         {
             command.CommandText =
                 """
-                DELETE FROM conversation_messages
-                WHERE conversation_key = $conversationKey;
+                UPDATE conversation_messages
+                SET archived_utc = $archivedUtc
+                WHERE conversation_key = $conversationKey
+                  AND archived_utc IS NULL;
                 """;
-            command.Parameters.AddWithValue("$conversationKey", conversationKey);
 
             await command.ExecuteNonQueryAsync(cancellationToken);
             return;
@@ -784,17 +1152,19 @@ public sealed class AgentStateRepository
 
         command.CommandText =
             """
-            DELETE FROM conversation_messages
+            UPDATE conversation_messages
+            SET archived_utc = $archivedUtc
             WHERE conversation_key = $conversationKey
+              AND archived_utc IS NULL
               AND id NOT IN (
                   SELECT id
                   FROM conversation_messages
                   WHERE conversation_key = $conversationKey
+                    AND archived_utc IS NULL
                   ORDER BY id DESC
                   LIMIT $maxMessages
               );
             """;
-        command.Parameters.AddWithValue("$conversationKey", conversationKey);
         command.Parameters.AddWithValue("$maxMessages", maxMessages);
 
         await command.ExecuteNonQueryAsync(cancellationToken);

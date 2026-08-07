@@ -81,6 +81,7 @@ public sealed class AgentRuntime : IAgentRuntime
         var mafFactory = new AgentMafFactory(
             toolCatalog,
             compactionPipelineFactory,
+            executionPlanner,
             loggerFactory,
             serviceProvider);
         _agentRunner = new AgentRunner(mafFactory);

@@ -3,6 +3,7 @@ using System.Text;
 using HaPersonalAgent.Autonomous;
 using HaPersonalAgent.Configuration;
 using HaPersonalAgent.Dialogue;
+using HaPersonalAgent.Identity;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -335,9 +336,16 @@ public sealed class TelegramAutonomousAgentNotifier : IAutonomousAgentNotifier
         try
         {
             var chatIdText = chatId.ToString(CultureInfo.InvariantCulture);
+            // HPA-059: уведомление должно попасть в журнал ТОГО человека, кому его доставили. Знаем мы только
+            // чат, но доставка идёт в личный чат владельца, где chatId совпадает с его Telegram user id, —
+            // поэтому резолвим subject по той же привязке, что и обычные реплики. Без привязки получится
+            // собственный subject этого чата, и запись просто ляжет отдельно, а не в чужую память.
+            var subject = DialogueSubjectResolver.ResolveTelegramSubject(
+                chatId,
+                TelegramUserLinkMap.Parse(_telegramOptions.Value.UserLinks));
             await _dialogueService.RecordSystemNotificationAsync(
                 DialogueSystemNotification.Create(
-                    DialogueConversation.Create(TelegramTransportName, chatIdText, chatIdText),
+                    DialogueConversation.Create(TelegramTransportName, chatIdText, subject, subject),
                     BriefNotificationKind,
                     brief,
                     sourceId: $"autonomous:{definition.Id}:{run.Id}"),

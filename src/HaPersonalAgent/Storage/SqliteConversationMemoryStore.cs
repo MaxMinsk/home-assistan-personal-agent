@@ -31,6 +31,11 @@ public sealed class SqliteConversationMemoryStore : IConversationMemoryStore
         CancellationToken cancellationToken) =>
         _repository.GetConversationMessageCountAsync(conversationKey, cancellationToken);
 
+    public Task<int> GetArchivedConversationMessageCountAsync(
+        string conversationKey,
+        CancellationToken cancellationToken) =>
+        _repository.GetArchivedConversationMessageCountAsync(conversationKey, cancellationToken);
+
     public Task AppendConversationMessagesAsync(
         string conversationKey,
         IEnumerable<AgentConversationMessage> messages,
@@ -60,13 +65,24 @@ public sealed class SqliteConversationMemoryStore : IConversationMemoryStore
 
     public Task UpsertConversationSummaryAsync(
         ConversationSummaryMemory summaryMemory,
-        CancellationToken cancellationToken) =>
-        _repository.UpsertConversationSummaryAsync(summaryMemory, cancellationToken);
+        CancellationToken cancellationToken,
+        string? refreshReason = null) =>
+        _repository.UpsertConversationSummaryAsync(summaryMemory, cancellationToken, refreshReason);
 
-    public Task ClearConversationSummaryAsync(
+    public async Task ClearConversationSummaryAsync(
         string conversationKey,
+        CancellationToken cancellationToken)
+    {
+        await _repository.ClearConversationSummaryAsync(conversationKey, cancellationToken);
+        // Явный сброс контекста должен уносить и историю версий: иначе «очистил» оставляет откатываемый след.
+        await _repository.ClearConversationSummaryVersionsAsync(conversationKey, cancellationToken);
+    }
+
+    public Task<IReadOnlyList<ConversationSummaryVersion>> GetConversationSummaryVersionsAsync(
+        string conversationKey,
+        int limit,
         CancellationToken cancellationToken) =>
-        _repository.ClearConversationSummaryAsync(conversationKey, cancellationToken);
+        _repository.GetConversationSummaryVersionsAsync(conversationKey, limit, cancellationToken);
 
     public Task AppendRawEventsAsync(
         IEnumerable<RawEventEntry> events,

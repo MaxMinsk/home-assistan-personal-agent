@@ -1,7 +1,9 @@
 using System.Text.Json;
+using HaPersonalAgent.Configuration;
 using HaPersonalAgent.Dialogue;
 using HaPersonalAgent.Storage;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace HaPersonalAgent.Confirmation;
 
@@ -13,18 +15,26 @@ namespace HaPersonalAgent.Confirmation;
 public sealed class ConfirmationService : IConfirmationService
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
-    private static readonly TimeSpan DefaultPendingLifetime = TimeSpan.FromMinutes(10);
+
+    /// <summary>
+    /// Срок жизни подтверждения, когда опции недоступны (тесты, ручная сборка сервиса). HPA-063: раньше
+    /// здесь было 10 минут и это был ЕДИНСТВЕННЫЙ вариант — предложение протухало быстрее, чем человек
+    /// успевал его увидеть, особенно если его выставил ночной автономный запуск.
+    /// </summary>
+    private static readonly TimeSpan FallbackPendingLifetime = TimeSpan.FromHours(30);
 
     private readonly IReadOnlyDictionary<string, IConfirmationActionExecutor> _executorsByKind;
     private readonly ILogger<ConfirmationService> _logger;
     private readonly ConfirmationResultFormatter _resultFormatter;
     private readonly AgentStateRepository _stateRepository;
+    private readonly IOptions<AgentOptions>? _agentOptions;
 
     public ConfirmationService(
         AgentStateRepository stateRepository,
         IEnumerable<IConfirmationActionExecutor> actionExecutors,
         ConfirmationResultFormatter resultFormatter,
-        ILogger<ConfirmationService> logger)
+        ILogger<ConfirmationService> logger,
+        IOptions<AgentOptions>? agentOptions = null)
     {
         _stateRepository = stateRepository;
         _executorsByKind = actionExecutors.ToDictionary(
@@ -32,7 +42,12 @@ public sealed class ConfirmationService : IConfirmationService
             StringComparer.Ordinal);
         _resultFormatter = resultFormatter;
         _logger = logger;
+        _agentOptions = agentOptions;
     }
+
+    /// <summary>Срок жизни нового подтверждения: из настроек аддона, иначе fallback.</summary>
+    private TimeSpan PendingLifetime =>
+        _agentOptions?.Value.ResolveConfirmationLifetime() ?? FallbackPendingLifetime;
 
     public async Task<ConfirmationProposalResult> ProposeAsync(
         ConfirmationProposalRequest request,
@@ -77,7 +92,7 @@ public sealed class ConfirmationService : IConfirmationService
             safeRisk,
             ConfirmationActionStatus.Pending,
             now,
-            now.Add(request.ExpiresAfter ?? DefaultPendingLifetime),
+            now.Add(request.ExpiresAfter ?? PendingLifetime),
             CompletedAtUtc: null,
             request.Context.CorrelationId,
             ResultJson: null,
@@ -375,11 +390,17 @@ public sealed class ConfirmationService : IConfirmationService
         return await RejectForParticipantAsync(confirmation.ParticipantId, confirmation.Id, cancellationToken);
     }
 
+    /// <summary>
+    /// HPA-059: participantId теперь и есть subject человека, поэтому синтетический диалог даёт РЕАЛЬНЫЙ
+    /// conversation key владельца подтверждения (user:{subject}). Раньше ключ получался искусственным
+    /// ("autonomous:{id}:{id}") и совпадал с сохранённым только по счастливой случайности — спасал fallback
+    /// поиска по id. Транспорт остаётся меткой источника вызова.
+    /// </summary>
     private static DialogueConversation ParticipantConversation(string participantId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(participantId);
         var trimmed = participantId.Trim();
-        return DialogueConversation.Create(ParticipantScopeTransport, trimmed, trimmed);
+        return DialogueConversation.Create(ParticipantScopeTransport, trimmed, trimmed, trimmed);
     }
 
     public async Task<string?> GetLatestPendingConfirmationIdAsync(

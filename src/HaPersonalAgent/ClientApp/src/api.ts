@@ -19,6 +19,7 @@ export interface TurnResponse {
 export interface ContextSnapshot {
   conversationKey: string;
   storedMessageCount: number;
+  archivedMessageCount: number;
   rawEventCount: number;
   memoryRetrievalMode: string;
   maxContextMessages: number;
@@ -73,6 +74,23 @@ export function getHistory(conversationId: string): Promise<HistoryMessage[]> {
     .then(readJson<HistoryMessage[]>);
 }
 
+/**
+ * HPA-059: кто ведёт диалог по версии Home Assistant. Память скоупится по этому subject'у, а не по
+ * conversationId из localStorage, поэтому владельцу нужно видеть свой HA user id — его вписывают
+ * в настройку telegram_user_links, чтобы Telegram и веб стали одной сессией.
+ */
+export interface IdentityResponse {
+  subject: string;
+  homeAssistantUserId: string | null;
+  displayName: string | null;
+  isHomeAssistantUser: boolean;
+}
+
+export function getIdentity(): Promise<IdentityResponse> {
+  return fetch('api/dialogue/identity', { headers: { Accept: 'application/json' } })
+    .then(readJson<IdentityResponse>);
+}
+
 export function getContext(conversationId: string): Promise<ContextSnapshot> {
   const query = new URLSearchParams({ conversationId });
   return fetch(`api/dialogue/context?${query}`, { headers: { Accept: 'application/json' } })
@@ -83,6 +101,36 @@ export function getSummary(conversationId: string): Promise<SummaryResponse> {
   const query = new URLSearchParams({ conversationId });
   return fetch(`api/dialogue/summary?${query}`, { headers: { Accept: 'application/json' } })
     .then(readJson<SummaryResponse>);
+}
+
+/**
+ * HPA-060: история версий persisted summary. Нужна, потому что слияние рекурсивное — ошибка одной
+ * свёртки переносится во все последующие версии, и без истории её нечем ни увидеть, ни откатить.
+ */
+export interface SummaryVersionItem {
+  version: number;
+  summary: string;
+  sourceLastMessageId: number;
+  reason: string | null;
+  createdUtc: string;
+}
+
+export function getSummaryVersions(conversationId: string): Promise<SummaryVersionItem[]> {
+  const query = new URLSearchParams({ conversationId });
+  return fetch(`api/dialogue/summary/versions?${query}`, { headers: { Accept: 'application/json' } })
+    .then(readJson<SummaryVersionItem[]>);
+}
+
+/** version = 0 означает «откатить на предыдущую версию». */
+export function rollbackSummary(
+  conversationId: string,
+  version: number,
+): Promise<{ ok: boolean; message: string; version: number }> {
+  return fetch('api/dialogue/summary/rollback', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ conversationId, version }),
+  }).then(readJson<{ ok: boolean; message: string; version: number }>);
 }
 
 export function resetContext(conversationId: string): Promise<{ ok: boolean }> {

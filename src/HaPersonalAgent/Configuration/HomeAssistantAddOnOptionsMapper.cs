@@ -15,6 +15,7 @@ public static class HomeAssistantAddOnOptionsMapper
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             ["telegram_bot_token"] = $"{TelegramOptions.SectionName}:BotToken",
+            ["telegram_user_links"] = $"{TelegramOptions.SectionName}:UserLinks",
             ["reasoning_preview_enabled"] = $"{TelegramOptions.SectionName}:ReasoningPreviewEnabled",
             ["reasoning_preview_delay_seconds"] = $"{TelegramOptions.SectionName}:ReasoningPreviewDelaySeconds",
             ["ha_url"] = $"{HomeAssistantOptions.SectionName}:Url",
@@ -27,6 +28,7 @@ public static class HomeAssistantAddOnOptionsMapper
             ["llm_thinking_mode"] = $"{LlmOptions.SectionName}:ThinkingMode",
             ["llm_replay_reasoning_to_wire"] = $"{LlmOptions.SectionName}:ReplayReasoningContentToWire",
             ["llm_router_mode"] = $"{LlmOptions.SectionName}:RouterMode",
+            ["llm_summarization_model"] = $"{LlmOptions.SectionName}:SummarizationModel",
             ["llm_router_small_model"] = $"{LlmOptions.SectionName}:RouterSmallModel",
             ["llm_router_deep_model"] = $"{LlmOptions.SectionName}:RouterDeepModel",
             ["llm_router_max_input_chars_for_small"] = $"{LlmOptions.SectionName}:RouterMaxInputCharsForSmall",
@@ -38,6 +40,9 @@ public static class HomeAssistantAddOnOptionsMapper
             ["state_database_path"] = $"{AgentOptions.SectionName}:StateDatabasePath",
             ["workspace_path"] = $"{AgentOptions.SectionName}:WorkspacePath",
             ["workspace_max_mb"] = $"{AgentOptions.SectionName}:WorkspaceMaxMb",
+            ["conversation_context_max_turns"] = $"{AgentOptions.SectionName}:ConversationContextMaxTurns",
+            ["raw_event_retention_days"] = $"{AgentOptions.SectionName}:RawEventRetentionDays",
+            ["confirmation_lifetime_hours"] = $"{AgentOptions.SectionName}:ConfirmationLifetimeHours",
             ["memory_retrieval_mode"] = $"{AgentOptions.SectionName}:MemoryRetrievalMode",
             ["memory_mcp_endpoint"] = $"{MemoryMcpOptions.SectionName}:Endpoint",
             ["memory_mcp_token"] = $"{MemoryMcpOptions.SectionName}:Token",

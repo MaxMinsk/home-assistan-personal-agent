@@ -38,12 +38,12 @@ public sealed class AgentCompactionPipelineFactory
     /// - https://github.com/microsoft/agent-framework/blob/main/docs/decisions/0019-python-context-compaction-strategy.md
     /// </summary>
     public CompactionStrategy CreatePipeline(
-        ChatClient primaryChatClient,
+        ChatClient summarizationModelClient,
         LlmOptions llmOptions,
         AgentContext context,
         CompactionRunDiagnostics compactionDiagnostics)
     {
-        ArgumentNullException.ThrowIfNull(primaryChatClient);
+        ArgumentNullException.ThrowIfNull(summarizationModelClient);
         ArgumentNullException.ThrowIfNull(llmOptions);
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(compactionDiagnostics);
@@ -51,7 +51,10 @@ public sealed class AgentCompactionPipelineFactory
         var summarizationExecutionPlan = _executionPlanner.CreatePlan(
             llmOptions,
             LlmExecutionProfile.Summarization);
-        IChatClient summarizationChatClient = primaryChatClient.AsIChatClient();
+        // HPA-062: сюда приходит ОТДЕЛЬНЫЙ клиент, построенный под свёртку (своя модель + своя request policy).
+        // Раньше переиспользовался клиент текущего хода, поэтому профиль Summarization влиял только на логи:
+        // свёртка исполнялась на маршрутизированной моделью хода и с его же thinking-параметрами.
+        IChatClient summarizationChatClient = summarizationModelClient.AsIChatClient();
         summarizationChatClient = new LlmRequestLoggingChatClient(
             summarizationChatClient,
             context.CorrelationId,

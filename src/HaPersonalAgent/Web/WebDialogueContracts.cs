@@ -2,8 +2,10 @@ namespace HaPersonalAgent.Web;
 
 /// <summary>
 /// Что: тело запроса одного хода диалога через веб-API (turn/stream).
-/// Зачем: SPA и другие HTTP-клиенты должны передавать conversation-идентичность и текст, не зная про внутренние типы DialogueService.
-/// Как: conversationId стабилен на клиента/сессию; participantId опционален (по умолчанию = conversationId); profile выбирает режим (tool/deep/chat).
+/// Зачем: SPA и другие HTTP-клиенты должны передавать текст хода, не зная про внутренние типы DialogueService.
+/// Как: HPA-059 — личность берётся сервером из заголовка HA Ingress, поэтому conversationId и participantId
+/// БОЛЬШЕ НЕ определяют память: conversationId остался необязательной меткой канала для журнала событий,
+/// participantId не используется. Обязателен только text; profile выбирает режим (tool/deep/chat).
 /// </summary>
 public sealed record DialogueTurnRequest(
     string? ConversationId,
@@ -58,3 +60,47 @@ public sealed record DialogueSummaryResponse(
     int Version,
     string? UpdatedUtc,
     long SourceLastMessageId);
+
+/// <summary>
+/// Что: кто ведёт диалог по версии Home Assistant.
+/// Зачем: HPA-059 — память скоупится по subject'у из заголовка Ingress, и владельцу нужно видеть свой HA
+/// user id, чтобы вписать его в telegram_user_links и свести Telegram с вебом в одну сессию.
+/// Как: subject — вычисленный ключ личности; homeAssistantUserId/displayName приходят из заголовков Ingress
+/// (имя НЕ гарантировано); isHomeAssistantUser=false означает прямой доступ мимо Ingress и общий локальный subject.
+/// </summary>
+/// <summary>
+/// Что: одна сохранённая версия persisted summary для вкладки «Память».
+/// Зачем: HPA-060 — владелец должен видеть, что менялось в долгой памяти, и знать, на какую версию откатиться.
+/// Как: проекция ConversationSummaryVersion; reason — причина пересборки (missing/threshold/topic-shift/manual/rollback).
+/// </summary>
+public sealed record DialogueSummaryVersionItem(
+    int Version,
+    string Summary,
+    long SourceLastMessageId,
+    string? Reason,
+    string CreatedUtc);
+
+/// <summary>
+/// Что: тело запроса на откат persisted summary.
+/// Зачем: HPA-060 — испорченную неудачной свёрткой долгую память нужно чинить прицельно, а не полным сбросом контекста.
+/// Как: version — номер целевой версии; 0 или пропуск означает «на предыдущую».
+/// </summary>
+public sealed record DialogueSummaryRollbackRequest(
+    string? ConversationId,
+    int Version);
+
+/// <summary>
+/// Что: результат отката persisted summary.
+/// Зачем: UI показывает, получилось ли, и какая версия теперь актуальна.
+/// Как: ok + человекочитаемое сообщение + новая версия (0, если ничего не изменилось).
+/// </summary>
+public sealed record DialogueSummaryRollbackResponse(
+    bool Ok,
+    string Message,
+    int Version);
+
+public sealed record DialogueIdentityResponse(
+    string Subject,
+    string? HomeAssistantUserId,
+    string? DisplayName,
+    bool IsHomeAssistantUser);

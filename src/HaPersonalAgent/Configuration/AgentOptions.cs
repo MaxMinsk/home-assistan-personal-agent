@@ -17,7 +17,31 @@ public sealed class AgentOptions
 
     public int WorkspaceMaxMb { get; set; } = 512;
 
+    /// <summary>
+    /// Размер окна диалога в ходах (одно окно = ходы × 2 сообщения). HPA-061 вывел его в опции аддона:
+    /// раньше 12 было зашито в appsettings.json ВНУТРИ образа, и владелец не мог его поменять из UI.
+    /// </summary>
     public int ConversationContextMaxTurns { get; set; } = 12;
+
+    /// <summary>
+    /// Сколько дней хранить сырой журнал диалога (raw_events). 0 = хранить бессрочно (значение по умолчанию:
+    /// журнал — полный транскрипт и источник истины для будущей пересборки памяти, поэтому молча резать его
+    /// нельзя). Положительное значение включает фоновую чистку: база живёт на SD-карте, а таблица append-only
+    /// и до HPA-061 не чистилась вообще.
+    /// </summary>
+    public int RawEventRetentionDays { get; set; }
+
+    /// <summary>
+    /// Сколько часов живёт запрос на подтверждение рискованного действия, прежде чем протухнет.
+    /// HPA-063: было жёстко 10 минут — за это время предложение просто не успевало дождаться человека,
+    /// особенно когда его выставил ночной автономный запуск. Значение по умолчанию (30 часов) переживает
+    /// сутки и рабочий день, поэтому «увидел утром — одобрил» продолжает работать.
+    /// </summary>
+    public int ConfirmationLifetimeHours { get; set; } = 30;
+
+    /// <summary>Срок жизни подтверждения как TimeSpan, с защитой от нулевых/отрицательных настроек.</summary>
+    public TimeSpan ResolveConfirmationLifetime() =>
+        TimeSpan.FromHours(Math.Clamp(ConfirmationLifetimeHours, 1, 720));
 
     public string MemoryRetrievalMode { get; set; } = MemoryRetrievalModeBeforeInvoke;
 

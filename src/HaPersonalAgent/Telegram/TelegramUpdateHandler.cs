@@ -3,6 +3,7 @@ using HaPersonalAgent.Configuration;
 using HaPersonalAgent.Confirmation;
 using HaPersonalAgent.Dialogue;
 using HaPersonalAgent.HomeAssistant;
+using HaPersonalAgent.Identity;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using System.Text;
@@ -23,6 +24,9 @@ public sealed class TelegramUpdateHandler
     private const int DefaultRawEventLimit = 10;
     private const int MaxRawEventLimit = 25;
     private const int MaxReasoningPreviewLength = 1_500;
+
+    /// <summary>Превью версии summary в списке /summaryVersions: до 10 версий по ~3 КБ в чат не влезут (HPA-060).</summary>
+    private const int MaxSummaryVersionPreviewLength = 160;
     private const string ConfirmationCallbackApprovePrefix = "confirm:approve:";
     private const string ConfirmationCallbackRejectPrefix = "confirm:reject:";
     private const string TelegramTransportName = "telegram";
@@ -119,7 +123,7 @@ public sealed class TelegramUpdateHandler
             return;
         }
 
-        var conversation = CreateConversation(chatId, userId);
+        var conversation = CreateConversation(chatId, userId, telegramOptions);
 
         // HPA-032: reply на бриф автономного агента — это ответ АГЕНТУ, а не реплика в общий диалог.
         // Он кладётся в очередь агента и осознанно НЕ запускает его: попадёт в контекст следующего планового запуска.
@@ -235,6 +239,24 @@ public sealed class TelegramUpdateHandler
                 update.Id,
                 chatId,
                 conversation,
+                cancellationToken);
+            return;
+        }
+
+        // HPA-060: история версий summary и откат — лечение испорченной свёрткой долгой памяти без полного сброса.
+        if (IsCommand(text, "/summaryVersions"))
+        {
+            await HandleSummaryVersionsCommandAsync(client, chatId, conversation, cancellationToken);
+            return;
+        }
+
+        if (TryReadCommandArgument(text, "/rollbackSummary", out var rollbackVersionArgument))
+        {
+            await HandleRollbackSummaryCommandAsync(
+                client,
+                chatId,
+                conversation,
+                rollbackVersionArgument,
                 cancellationToken);
             return;
         }
@@ -408,7 +430,7 @@ public sealed class TelegramUpdateHandler
                 chatId);
         }
 
-        var conversation = CreateConversation(chatId, userId);
+        var conversation = CreateConversation(chatId, userId, telegramOptions);
         await HandleConfirmationCommandAsync(
             client,
             chatId,
@@ -817,6 +839,86 @@ public sealed class TelegramUpdateHandler
             cancellationToken);
     }
 
+    /// <summary>
+    /// HPA-060: показывает историю версий persisted summary — что и когда менялось в долгой памяти.
+    /// Тексты версий целиком в чат не льём: их может быть до 10 по ~3 КБ, поэтому отдаём заголовки с превью.
+    /// </summary>
+    private async Task HandleSummaryVersionsCommandAsync(
+        ITelegramBotClientAdapter client,
+        long chatId,
+        DialogueConversation conversation,
+        CancellationToken cancellationToken)
+    {
+        var versions = await _dialogueService.GetSummaryVersionsAsync(
+            conversation,
+            DialogueService.MaxSummaryVersionHistory,
+            cancellationToken);
+        if (versions.Count == 0)
+        {
+            await client.SendMessageAsync(
+                chatId,
+                "История версий summary пуста.",
+                cancellationToken);
+            return;
+        }
+
+        var builder = new StringBuilder();
+        builder.Append("Версии summary (свежие сверху), всего ").Append(versions.Count).AppendLine(":");
+        foreach (var version in versions)
+        {
+            builder
+                .Append("v").Append(version.SummaryVersion)
+                .Append(" — ").Append(version.CreatedAtUtc.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture))
+                .Append(" UTC, причина: ").Append(version.RefreshReason ?? "n/a")
+                .Append(", ").Append(version.Summary.Length).AppendLine(" симв.");
+            builder.Append("  ").AppendLine(NormalizeSingleLine(version.Summary, MaxSummaryVersionPreviewLength));
+        }
+
+        builder.AppendLine();
+        builder.Append("Откат: /rollbackSummary <версия> (или /rollbackSummary 0 — на предыдущую).");
+
+        await client.SendMessageAsync(
+            chatId,
+            NormalizeTelegramText(builder.ToString()),
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// HPA-060: откат persisted summary на сохранённую версию. Откат идёт вперёд — текст выбранной версии
+    /// становится новой версией, поэтому и его самого можно откатить.
+    /// </summary>
+    private async Task HandleRollbackSummaryCommandAsync(
+        ITelegramBotClientAdapter client,
+        long chatId,
+        DialogueConversation conversation,
+        string? versionArgument,
+        CancellationToken cancellationToken)
+    {
+        // Без аргумента и с мусором вместо числа откатываем на предыдущую версию: это самый частый случай.
+        _ = int.TryParse(
+            versionArgument?.Trim(),
+            System.Globalization.NumberStyles.Integer,
+            System.Globalization.CultureInfo.InvariantCulture,
+            out var targetVersion);
+
+        var result = await _dialogueService.RollbackPersistedSummaryAsync(
+            conversation,
+            targetVersion,
+            cancellationToken);
+        var response = result.IsUpdated && result.Summary is not null
+            ? string.Join(
+                Environment.NewLine,
+                result.Message,
+                string.Empty,
+                FormatPersistedSummary(result.Summary))
+            : result.Message;
+
+        await client.SendMessageAsync(
+            chatId,
+            NormalizeTelegramText(response),
+            cancellationToken);
+    }
+
     private async Task HandleShowRawEventsCommandAsync(
         ITelegramBotClientAdapter client,
         long chatId,
@@ -1105,11 +1207,28 @@ public sealed class TelegramUpdateHandler
     private static bool IsAllowed(TelegramOptions telegramOptions, long userId) =>
         telegramOptions.AllowedUserIds.Contains(userId);
 
-    private static DialogueConversation CreateConversation(long chatId, long userId) =>
-        DialogueConversation.Create(
+    /// <summary>
+    /// HPA-059: диалог адресуется subject'ом (человеком). Привязанный через telegram_user_links пользователь
+    /// получает тот же subject, что и в веб-панели, — Telegram и веб становятся одной сессией памяти.
+    /// Непривязанный получает собственный subject и в чужую память не попадает. chatId остаётся меткой
+    /// канала в raw_events, participantId = subject, чтобы подтверждения (/approve) работали из любого канала.
+    /// </summary>
+    private static DialogueConversation CreateConversation(
+        long chatId,
+        long userId,
+        TelegramOptions telegramOptions)
+    {
+        // Разбор дешёвый (короткая строка, единицы пар), а long polling редкий — кэш тут только добавил бы
+        // разделяемое изменяемое состояние без выигрыша.
+        var links = TelegramUserLinkMap.Parse(telegramOptions.UserLinks);
+        var subject = DialogueSubjectResolver.ResolveTelegramSubject(userId, links);
+
+        return DialogueConversation.Create(
             TelegramTransportName,
             chatId.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            userId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            subject,
+            subject);
+    }
 
     private static bool IsCommand(string text, string command)
     {

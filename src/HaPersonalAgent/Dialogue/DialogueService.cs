@@ -1,5 +1,6 @@
 using HaPersonalAgent.Agent;
 using HaPersonalAgent.Configuration;
+using HaPersonalAgent.Identity;
 using HaPersonalAgent.Storage;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -15,6 +16,9 @@ public sealed class DialogueService
 {
     private const int MaxPersistedSummaryLength = 4_000;
     private const int PersistedSummaryRefreshMessageThreshold = 12;
+
+    /// <summary>Сколько версий summary показываем/учитываем при откате (HPA-060).</summary>
+    public const int MaxSummaryVersionHistory = 10;
     private const int ApproximateBytesPerToken = 4;
     private const int ApproximateMessageScaffoldingTokens = 6;
 
@@ -23,20 +27,33 @@ public sealed class DialogueService
     private readonly BoundedChatHistoryProvider _boundedChatHistoryProvider;
     private readonly ILogger<DialogueService> _logger;
     private readonly IConversationMemoryStore _memoryStore;
+    private readonly ConversationIdentityAdopter? _identityAdopter;
 
     public DialogueService(
         IAgentRuntime agentRuntime,
         IOptions<AgentOptions> agentOptions,
         BoundedChatHistoryProvider boundedChatHistoryProvider,
         IConversationMemoryStore memoryStore,
-        ILogger<DialogueService> logger)
+        ILogger<DialogueService> logger,
+        ConversationIdentityAdopter? identityAdopter = null)
     {
         _agentRuntime = agentRuntime;
         _agentOptions = agentOptions;
         _boundedChatHistoryProvider = boundedChatHistoryProvider;
         _memoryStore = memoryStore;
         _logger = logger;
+        _identityAdopter = identityAdopter;
     }
+
+    /// <summary>
+    /// HPA-059: перед первым чтением памяти под subject-ключом подтягиваем историю, накопленную до перехода
+    /// на новую схему ключей. Проверка ленивая и один раз на ключ за процесс, поэтому на горячем пути её цена
+    /// пренебрежима, а память не выглядит «сброшенной» после обновления аддона.
+    /// </summary>
+    private Task EnsureIdentityAdoptedAsync(string conversationKey, CancellationToken cancellationToken) =>
+        _identityAdopter is null
+            ? Task.CompletedTask
+            : _identityAdopter.EnsureAdoptedAsync(conversationKey, cancellationToken);
 
     public async Task<AgentRuntimeResponse> SendUserMessageAsync(
         DialogueRequest request,
@@ -45,6 +62,7 @@ public sealed class DialogueService
         ArgumentNullException.ThrowIfNull(request);
 
         var conversationKey = DialogueConversationKey.Create(request.Conversation);
+        await EnsureIdentityAdoptedAsync(conversationKey, cancellationToken);
         var maxMessages = GetMaxContextMessages();
         var persistedSummary = await _memoryStore.GetConversationSummaryAsync(
             conversationKey,
@@ -212,7 +230,8 @@ public sealed class DialogueService
             conversationKey,
             response.PersistedSummaryCandidate,
             persistedSummary,
-            cancellationToken);
+            cancellationToken,
+            summaryRefreshDecision.Reason);
         _logger.LogInformation(
             "Dialogue request {CorrelationId} completed and persisted user/assistant turns for {ConversationKey}; response length {ResponseLength}.",
             request.CorrelationId,
@@ -262,6 +281,94 @@ public sealed class DialogueService
         return await _memoryStore.GetConversationSummaryAsync(
             conversationKey,
             cancellationToken);
+    }
+
+    /// <summary>
+    /// Что: история версий persisted summary, свежие первыми.
+    /// Зачем: HPA-060 — увидеть, что изменилось в долгой памяти, и понять, какая версия была до неудачной свёртки.
+    /// </summary>
+    public async Task<IReadOnlyList<ConversationSummaryVersion>> GetSummaryVersionsAsync(
+        DialogueConversation conversation,
+        int limit,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(conversation);
+
+        var conversationKey = DialogueConversationKey.Create(conversation);
+        await EnsureIdentityAdoptedAsync(conversationKey, cancellationToken);
+        return await _memoryStore.GetConversationSummaryVersionsAsync(conversationKey, limit, cancellationToken);
+    }
+
+    /// <summary>
+    /// Что: откат persisted summary на одну из сохранённых версий.
+    /// Зачем: HPA-060 — рекурсивное слияние (new = merge(old, tail)) переносит ошибку одной свёртки во все
+    /// следующие, и без отката испорченная долгая память не лечится ничем, кроме полного сброса контекста.
+    /// Как: откат идёт ВПЕРЁД — текст выбранной версии записывается как НОВАЯ версия. История остаётся
+    /// append-only, поэтому откат самого отката тоже возможен. source_last_message_id берём текущий, иначе
+    /// счётчик «сообщений с последней summary» скакнул бы назад и спровоцировал лишнюю пересборку.
+    /// </summary>
+    public async Task<PersistedSummaryRefreshResult> RollbackPersistedSummaryAsync(
+        DialogueConversation conversation,
+        int targetVersion,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(conversation);
+
+        var conversationKey = DialogueConversationKey.Create(conversation);
+        await EnsureIdentityAdoptedAsync(conversationKey, cancellationToken);
+
+        var versions = await _memoryStore.GetConversationSummaryVersionsAsync(
+            conversationKey,
+            limit: MaxSummaryVersionHistory,
+            cancellationToken);
+        if (versions.Count == 0)
+        {
+            return new PersistedSummaryRefreshResult(
+                IsConfigured: true,
+                IsUpdated: false,
+                "История версий summary пуста — откатывать нечего.");
+        }
+
+        var current = await _memoryStore.GetConversationSummaryAsync(conversationKey, cancellationToken);
+
+        // targetVersion <= 0 означает «на предыдущую»: самая частая операция после плохой свёртки.
+        var target = targetVersion > 0
+            ? versions.FirstOrDefault(version => version.SummaryVersion == targetVersion)
+            : versions.FirstOrDefault(version => version.SummaryVersion != (current?.SummaryVersion ?? 0));
+        if (target is null)
+        {
+            var available = string.Join(", ", versions.Select(version => version.SummaryVersion));
+            return new PersistedSummaryRefreshResult(
+                IsConfigured: true,
+                IsUpdated: false,
+                $"Версия {targetVersion} не найдена. Доступные версии: {available}.",
+                current);
+        }
+
+        var latestMessageId = await _memoryStore.GetLatestConversationMessageIdAsync(conversationKey, cancellationToken);
+        var restored = new ConversationSummaryMemory(
+            conversationKey,
+            target.Summary,
+            DateTimeOffset.UtcNow,
+            latestMessageId ?? target.SourceLastMessageId,
+            (current?.SummaryVersion ?? target.SummaryVersion) + 1);
+
+        await _memoryStore.UpsertConversationSummaryAsync(
+            restored,
+            cancellationToken,
+            PersistedSummaryRefreshReasons.Rollback);
+
+        _logger.LogInformation(
+            "Persisted summary rolled back for {ConversationKey}: restored text of version {TargetVersion} as new version {NewVersion}.",
+            conversationKey,
+            target.SummaryVersion,
+            restored.SummaryVersion);
+
+        return new PersistedSummaryRefreshResult(
+            IsConfigured: true,
+            IsUpdated: true,
+            $"Summary откачен на версию {target.SummaryVersion} и сохранён как версия {restored.SummaryVersion}.",
+            restored);
     }
 
     public async Task<IReadOnlyList<RawEventRecord>> GetRawEventsAsync(
@@ -385,7 +492,8 @@ public sealed class DialogueService
             conversationKey,
             response.PersistedSummaryCandidate,
             persistedSummary,
-            cancellationToken);
+            cancellationToken,
+            PersistedSummaryRefreshReasons.Manual);
         var refreshedSummary = await _memoryStore.GetConversationSummaryAsync(
             conversationKey,
             cancellationToken);
@@ -427,6 +535,7 @@ public sealed class DialogueService
         ArgumentNullException.ThrowIfNull(conversation);
 
         var conversationKey = DialogueConversationKey.Create(conversation);
+        await EnsureIdentityAdoptedAsync(conversationKey, cancellationToken);
         var maxMessages = GetMaxContextMessages();
         return await _memoryStore.GetConversationMessagesAsync(conversationKey, maxMessages, cancellationToken);
     }
@@ -438,8 +547,12 @@ public sealed class DialogueService
         ArgumentNullException.ThrowIfNull(conversation);
 
         var conversationKey = DialogueConversationKey.Create(conversation);
+        await EnsureIdentityAdoptedAsync(conversationKey, cancellationToken);
         var maxMessages = GetMaxContextMessages();
         var storedMessageCount = await _memoryStore.GetConversationMessageCountAsync(
+            conversationKey,
+            cancellationToken);
+        var archivedMessageCount = await _memoryStore.GetArchivedConversationMessageCountAsync(
             conversationKey,
             cancellationToken);
         var loadedHistoryMessages = await _memoryStore.GetConversationMessagesAsync(
@@ -475,6 +588,7 @@ public sealed class DialogueService
         return new DialogueContextSnapshot(
             conversationKey,
             StoredMessageCount: storedMessageCount,
+            ArchivedMessageCount: archivedMessageCount,
             RawEventCount: rawEventCount,
             MemoryRetrievalMode: memoryRetrievalMode,
             MemoryRetrievalBeforeInvokeEnabled: autoMemoryRetrievalEnabled,
@@ -592,7 +706,8 @@ public sealed class DialogueService
         string conversationKey,
         string? summaryCandidate,
         ConversationSummaryMemory? currentSummary,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? refreshReason = null)
     {
         if (string.IsNullOrWhiteSpace(summaryCandidate))
         {
@@ -643,7 +758,8 @@ public sealed class DialogueService
                 DateTimeOffset.UtcNow,
                 latestMessageId.Value,
                 nextVersion),
-            cancellationToken);
+            cancellationToken,
+            refreshReason);
         _logger.LogInformation(
             "Persisted conversation summary updated for {ConversationKey}; version {SummaryVersion}, source last message id {SourceLastMessageId}, length {SummaryLength}.",
             conversationKey,

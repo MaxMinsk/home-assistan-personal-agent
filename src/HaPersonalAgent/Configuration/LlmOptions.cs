@@ -27,6 +27,26 @@ public sealed class LlmOptions
     /// </summary>
     public bool ReplayReasoningContentToWire { get; set; }
 
+    /// <summary>
+    /// Модель для свёртки долгой памяти (HPA-062). Раньше суммаризация шла на модели ТЕКУЩЕГО хода: глубокий
+    /// ход тянул за собой дорогую свёртку, а дешёвый — портил качество долгой памяти, и per-bucket routing
+    /// (HPA-053) на память не распространялся. Пусто => берётся RouterSmallModel, а если и он пуст — Model.
+    /// </summary>
+    public string SummarizationModel { get; set; } = string.Empty;
+
+    /// <summary>Модель, на которой реально исполняется свёртка памяти, с учётом fallback-цепочки.</summary>
+    public string ResolveSummarizationModel()
+    {
+        if (!string.IsNullOrWhiteSpace(SummarizationModel))
+        {
+            return SummarizationModel.Trim();
+        }
+
+        return string.IsNullOrWhiteSpace(RouterSmallModel)
+            ? Model
+            : RouterSmallModel.Trim();
+    }
+
     public string RouterMode { get; set; } = LlmRouterModes.Enforced;
 
     /// <summary>Модель для простых/дешёвых запросов (thinking off). По умолчанию — недорогая k2.6.</summary>

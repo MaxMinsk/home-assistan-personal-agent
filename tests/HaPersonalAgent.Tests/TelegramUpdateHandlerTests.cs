@@ -63,7 +63,7 @@ public class TelegramUpdateHandlerTests
                     Assert.Equal("Запомнил.", message.Text);
                 });
 
-            var stored = await repository.GetConversationMessagesAsync("telegram:200:100", 10, CancellationToken.None);
+            var stored = await repository.GetConversationMessagesAsync("user:tg_100", 10, CancellationToken.None);
             Assert.Equal(
                 new[] { "Меня зовут Максим.", "Запомнил.", "Как меня зовут?", "Тебя зовут Максим." },
                 stored.Select(message => message.Text));
@@ -76,8 +76,10 @@ public class TelegramUpdateHandlerTests
         }
     }
 
+    // HPA-059: изоляция теперь проходит по ЧЕЛОВЕКУ, а не по чату. Два чата одного пользователя — одна
+    // память намеренно; чужая память при сбросе остаётся нетронутой.
     [Fact]
-    public async Task Reset_context_clears_only_current_chat_user_context()
+    public async Task Reset_context_clears_only_the_current_person_context()
     {
         var databasePath = CreateTemporaryDatabasePath();
 
@@ -85,11 +87,11 @@ public class TelegramUpdateHandlerTests
         {
             var repository = CreateRepository(databasePath);
             await repository.AppendConversationMessagesAsync(
-                "telegram:200:100",
+                "user:tg_100",
                 new[] { new AgentConversationMessage(AgentConversationRole.User, "clear me", DateTimeOffset.UtcNow) },
                 CancellationToken.None);
             await repository.AppendConversationMessagesAsync(
-                "telegram:201:100",
+                "user:tg_101",
                 new[] { new AgentConversationMessage(AgentConversationRole.User, "keep me", DateTimeOffset.UtcNow) },
                 CancellationToken.None);
 
@@ -102,8 +104,8 @@ public class TelegramUpdateHandlerTests
                 new TelegramOptions { AllowedUserIds = new long[] { 100 } },
                 CancellationToken.None);
 
-            var cleared = await repository.GetConversationMessagesAsync("telegram:200:100", 10, CancellationToken.None);
-            var kept = await repository.GetConversationMessagesAsync("telegram:201:100", 10, CancellationToken.None);
+            var cleared = await repository.GetConversationMessagesAsync("user:tg_100", 10, CancellationToken.None);
+            var kept = await repository.GetConversationMessagesAsync("user:tg_101", 10, CancellationToken.None);
 
             Assert.Empty(cleared);
             Assert.Single(kept);
@@ -124,16 +126,16 @@ public class TelegramUpdateHandlerTests
         {
             var repository = CreateRepository(databasePath);
             await repository.AppendConversationMessagesAsync(
-                "telegram:200:100",
+                "user:tg_100",
                 new[] { new AgentConversationMessage(AgentConversationRole.User, "seed", DateTimeOffset.UtcNow) },
                 CancellationToken.None);
             var latestMessageId = await repository.GetLatestConversationMessageIdAsync(
-                "telegram:200:100",
+                "user:tg_100",
                 CancellationToken.None);
             Assert.True(latestMessageId.HasValue);
             await repository.UpsertConversationSummaryAsync(
                 new ConversationSummaryMemory(
-                    "telegram:200:100",
+                    "user:tg_100",
                     "Краткое summary по диалогу.",
                     DateTimeOffset.UtcNow,
                     latestMessageId!.Value,
@@ -201,7 +203,7 @@ public class TelegramUpdateHandlerTests
                 new[]
                 {
                     RawEventEntry.Create(
-                        "telegram:200:100",
+                        "user:tg_100",
                         "telegram",
                         "200",
                         "100",
@@ -209,7 +211,7 @@ public class TelegramUpdateHandlerTests
                         "Первый запрос",
                         correlationId: "c-1"),
                     RawEventEntry.Create(
-                        "telegram:200:100",
+                        "user:tg_100",
                         "telegram",
                         "200",
                         "100",
@@ -217,12 +219,12 @@ public class TelegramUpdateHandlerTests
                         "Второй ответ",
                         correlationId: "c-1"),
                     RawEventEntry.Create(
-                        "telegram:201:100",
+                        "user:tg_101",
                         "telegram",
                         "201",
-                        "100",
+                        "tg:101",
                         DialogueRawEventKinds.UserMessage,
-                        "чужой чат"),
+                        "чужой человек"),
                 },
                 CancellationToken.None);
             var runtime = new FakeAgentRuntime("unused");
@@ -287,7 +289,7 @@ public class TelegramUpdateHandlerTests
             var repository = CreateRepository(databasePath);
             var now = DateTimeOffset.UtcNow;
             await repository.AppendConversationMessagesAsync(
-                "telegram:200:100",
+                "user:tg_100",
                 new[]
                 {
                     new AgentConversationMessage(AgentConversationRole.User, "u1", now),
@@ -295,12 +297,12 @@ public class TelegramUpdateHandlerTests
                 },
                 CancellationToken.None);
             var latestMessageId = await repository.GetLatestConversationMessageIdAsync(
-                "telegram:200:100",
+                "user:tg_100",
                 CancellationToken.None);
             Assert.True(latestMessageId.HasValue);
             await repository.UpsertConversationSummaryAsync(
                 new ConversationSummaryMemory(
-                    "telegram:200:100",
+                    "user:tg_100",
                     "старый summary",
                     now,
                     latestMessageId!.Value,
@@ -320,8 +322,8 @@ public class TelegramUpdateHandlerTests
                 new TelegramOptions { AllowedUserIds = new long[] { 100 } },
                 CancellationToken.None);
 
-            var stored = await repository.GetConversationMessagesAsync("telegram:200:100", 10, CancellationToken.None);
-            var refreshedSummary = await repository.GetConversationSummaryAsync("telegram:200:100", CancellationToken.None);
+            var stored = await repository.GetConversationMessagesAsync("user:tg_100", 10, CancellationToken.None);
+            var refreshedSummary = await repository.GetConversationSummaryAsync("user:tg_100", CancellationToken.None);
 
             Assert.Single(runtime.Calls);
             Assert.Equal(LlmExecutionProfile.Summarization, runtime.Calls.Single().Context.ExecutionProfile);
@@ -472,7 +474,7 @@ public class TelegramUpdateHandlerTests
         {
             var repository = CreateRepository(databasePath);
             await repository.AppendConversationMessagesAsync(
-                "telegram:200:100",
+                "user:tg_100",
                 Enumerable.Range(1, 16)
                     .Select(index => new AgentConversationMessage(
                         index % 2 == 0 ? AgentConversationRole.Assistant : AgentConversationRole.User,
@@ -481,12 +483,12 @@ public class TelegramUpdateHandlerTests
                     .ToArray(),
                 CancellationToken.None);
             var latestMessageId = await repository.GetLatestConversationMessageIdAsync(
-                "telegram:200:100",
+                "user:tg_100",
                 CancellationToken.None);
             Assert.True(latestMessageId.HasValue);
             await repository.UpsertConversationSummaryAsync(
                 new ConversationSummaryMemory(
-                    "telegram:200:100",
+                    "user:tg_100",
                     new string('s', 3000),
                     DateTimeOffset.UtcNow,
                     latestMessageId!.Value,
@@ -979,7 +981,7 @@ public class TelegramUpdateHandlerTests
                 new TelegramOptions { AllowedUserIds = new long[] { 100 } },
                 CancellationToken.None);
 
-            var stored = await repository.GetConversationMessagesAsync("telegram:200:100", 10, CancellationToken.None);
+            var stored = await repository.GetConversationMessagesAsync("user:tg_100", 10, CancellationToken.None);
 
             Assert.Contains("Не смог обработать", adapter.SentMessages.Single().Text, StringComparison.Ordinal);
             Assert.Empty(stored);
@@ -1302,7 +1304,7 @@ public class TelegramUpdateHandlerTests
             CancellationToken cancellationToken)
         {
             ApprovedConfirmations.Add((
-                DialogueConversation.Create("autonomous", participantId, participantId),
+                DialogueConversation.Create("autonomous", participantId, participantId, participantId),
                 confirmationId));
             return Task.FromResult(_result);
         }
@@ -1313,7 +1315,7 @@ public class TelegramUpdateHandlerTests
             CancellationToken cancellationToken)
         {
             RejectedConfirmations.Add((
-                DialogueConversation.Create("autonomous", participantId, participantId),
+                DialogueConversation.Create("autonomous", participantId, participantId, participantId),
                 confirmationId));
             return Task.FromResult(_result);
         }

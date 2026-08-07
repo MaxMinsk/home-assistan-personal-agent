@@ -1,5 +1,5 @@
 name: Home Assistant Personal Agent
-version: "0.15.2"
+version: "0.16.0"
 slug: ha_personal_agent
 description: Learning-first Microsoft Agent Framework assistant for Home Assistant.
 url: https://github.com/MaxMinsk/home-assistan-personal-agent/tree/main/addon
@@ -29,6 +29,7 @@ options:
   web_search_country: ""
   telegram_bot_token: ""
   allowed_telegram_user_ids: ""
+  telegram_user_links: ""
   reasoning_preview_enabled: false
   reasoning_preview_delay_seconds: 7
   ha_url: "http://supervisor/core"
@@ -41,6 +42,7 @@ options:
   llm_thinking_mode: "auto"
   llm_replay_reasoning_to_wire: false
   llm_router_mode: "enforced"
+  llm_summarization_model: ""
   llm_router_small_model: "kimi-k2.6"
   llm_router_deep_model: "kimi-k3"
   llm_router_max_input_chars_for_small: 1800
@@ -52,6 +54,9 @@ options:
   state_database_path: "/data/state.sqlite"
   workspace_path: "/data/workspace"
   workspace_max_mb: 512
+  conversation_context_max_turns: 12
+  raw_event_retention_days: 0
+  confirmation_lifetime_hours: 30
   memory_retrieval_mode: "before_invoke"
   memory_mcp_endpoint: ""
   memory_mcp_token: ""
@@ -72,6 +77,7 @@ schema:
   web_search_country: str?
   telegram_bot_token: password?
   allowed_telegram_user_ids: 'match(^\s*$|^\d+(\s*[,;\s]\s*\d+)*\s*$)'
+  telegram_user_links: str?
   reasoning_preview_enabled: bool
   reasoning_preview_delay_seconds: int(1,30)
   ha_url: url
@@ -84,6 +90,7 @@ schema:
   llm_thinking_mode: list(auto|disabled|enabled)
   llm_replay_reasoning_to_wire: bool?
   llm_router_mode: list(off|shadow|enforced)
+  llm_summarization_model: str?
   llm_router_small_model: str
   llm_router_deep_model: str?
   llm_router_max_input_chars_for_small: int(200,24000)
@@ -95,6 +102,9 @@ schema:
   state_database_path: str
   workspace_path: str
   workspace_max_mb: int(64,4096)
+  conversation_context_max_turns: int(2,50)
+  raw_event_retention_days: int(0,3650)
+  confirmation_lifetime_hours: int(1,720)
   memory_retrieval_mode: list(before_invoke|on_demand_tool)
   memory_mcp_endpoint: str?
   memory_mcp_token: password?

@@ -8,6 +8,7 @@ namespace HaPersonalAgent.Dialogue;
 public sealed record DialogueContextSnapshot(
     string ConversationKey,
     int StoredMessageCount,
+    int ArchivedMessageCount,
     int RawEventCount,
     string MemoryRetrievalMode,
     bool MemoryRetrievalBeforeInvokeEnabled,

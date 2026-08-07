@@ -13,6 +13,9 @@ public static class PersistedSummaryRefreshReasons
     public const string TopicShift = "topic-shift";
     public const string Manual = "manual";
 
+    /// <summary>HPA-060: версия появилась не из свёртки, а откатом на сохранённую ранее.</summary>
+    public const string Rollback = "rollback";
+
     public static string Normalize(string? reason) =>
         reason?.Trim().ToLowerInvariant() switch
         {
@@ -20,6 +23,7 @@ public static class PersistedSummaryRefreshReasons
             Threshold => Threshold,
             TopicShift => TopicShift,
             Manual => Manual,
+            Rollback => Rollback,
             None => None,
             _ => None,
         };

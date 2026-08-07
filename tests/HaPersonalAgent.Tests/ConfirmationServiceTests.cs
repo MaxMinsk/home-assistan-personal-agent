@@ -27,7 +27,7 @@ public class ConfirmationServiceTests
             var repository = CreateRepository(databasePath);
             var executor = new FakeActionExecutor(ConfirmationActionExecutionResult.Success("{\"ok\":true}"));
             var service = CreateService(repository, executor);
-            var conversation = DialogueConversation.Create("telegram", "200", "100");
+            var conversation = DialogueConversation.Create("telegram", "200", "100", "100");
 
             var proposal = await service.ProposeAsync(
                 CreateRequest(conversation, payloadJson: "{\"path\":\"notes.md\"}"),
@@ -76,8 +76,8 @@ public class ConfirmationServiceTests
             var repository = CreateRepository(databasePath);
             var executor = new FakeActionExecutor(ConfirmationActionExecutionResult.Success("{\"ok\":true}"));
             var service = CreateService(repository, executor);
-            var sourceConversation = DialogueConversation.Create("telegram", "200", "100");
-            var fallbackConversation = DialogueConversation.Create("telegram", "201", "100");
+            var sourceConversation = DialogueConversation.Create("telegram", "200", "100", "100");
+            var fallbackConversation = DialogueConversation.Create("telegram", "201", "100", "100");
 
             var proposal = await service.ProposeAsync(
                 CreateRequest(sourceConversation, payloadJson: "{}"),
@@ -109,8 +109,8 @@ public class ConfirmationServiceTests
             var repository = CreateRepository(databasePath);
             var executor = new FakeActionExecutor(ConfirmationActionExecutionResult.Success("{\"ok\":true}"));
             var service = CreateService(repository, executor);
-            var sourceConversation = DialogueConversation.Create("telegram", "200", "100");
-            var differentParticipantConversation = DialogueConversation.Create("telegram", "200", "999");
+            var sourceConversation = DialogueConversation.Create("telegram", "200", "100", "100");
+            var differentParticipantConversation = DialogueConversation.Create("telegram", "200", "999", "999");
 
             var proposal = await service.ProposeAsync(
                 CreateRequest(sourceConversation, payloadJson: "{}"),
@@ -139,7 +139,7 @@ public class ConfirmationServiceTests
         {
             var repository = CreateRepository(databasePath);
             var service = CreateService(repository);
-            var conversation = DialogueConversation.Create("telegram", "200", "100");
+            var conversation = DialogueConversation.Create("telegram", "200", "100", "100");
 
             var proposal = await service.ProposeAsync(
                 CreateRequest(conversation, payloadJson: "{}"),
@@ -176,7 +176,7 @@ public class ConfirmationServiceTests
                 """;
             var executor = new FakeActionExecutor(ConfirmationActionExecutionResult.Success(resultJson));
             var service = CreateService(repository, executor);
-            var conversation = DialogueConversation.Create("telegram", "200", "100");
+            var conversation = DialogueConversation.Create("telegram", "200", "100", "100");
             var proposal = await service.ProposeAsync(
                 CreateRequest(conversation, payloadJson: "{}"),
                 CancellationToken.None);
@@ -209,7 +209,7 @@ public class ConfirmationServiceTests
             var repository = CreateRepository(databasePath);
             var executor = new FakeActionExecutor(ConfirmationActionExecutionResult.Success("{\"ok\":true}"));
             var service = CreateService(repository, executor);
-            var conversation = DialogueConversation.Create("telegram", "200", "100");
+            var conversation = DialogueConversation.Create("telegram", "200", "100", "100");
             var proposal = await service.ProposeAsync(
                 CreateRequest(conversation, payloadJson: "{}"),
                 CancellationToken.None);
@@ -245,7 +245,7 @@ public class ConfirmationServiceTests
             var repository = CreateRepository(databasePath);
             var executor = new FakeActionExecutor(ConfirmationActionExecutionResult.Success("{\"ok\":true}"));
             var service = CreateService(repository, executor);
-            var conversation = DialogueConversation.Create("telegram", "200", "100");
+            var conversation = DialogueConversation.Create("telegram", "200", "100", "100");
             var confirmation = new PendingConfirmation(
                 "expired1",
                 FakeActionKind,
@@ -295,7 +295,7 @@ public class ConfirmationServiceTests
             var service = CreateService(
                 CreateRepository(databasePath),
                 new FakeActionExecutor(ConfirmationActionExecutionResult.Success("{\"ok\":true}")));
-            var conversation = DialogueConversation.Create("telegram", "200", "100");
+            var conversation = DialogueConversation.Create("telegram", "200", "100", "100");
 
             var invalidPayload = await service.ProposeAsync(
                 CreateRequest(conversation, payloadJson: "[]"),
@@ -318,7 +318,7 @@ public class ConfirmationServiceTests
         {
             var repository = CreateRepository(databasePath);
             var service = CreateService(repository);
-            var conversation = DialogueConversation.Create("telegram", "200", "100");
+            var conversation = DialogueConversation.Create("telegram", "200", "100", "100");
             var proposal = await service.ProposeAsync(
                 CreateRequest(conversation, payloadJson: "{}"),
                 CancellationToken.None);
@@ -353,7 +353,7 @@ public class ConfirmationServiceTests
             var repository = CreateRepository(databasePath);
             var executor = new FakeActionExecutor(ConfirmationActionExecutionResult.Success("{\"ok\":true}"));
             var service = CreateService(repository, executor);
-            var agentConversation = DialogueConversation.Create("autonomous", "agent-42", "agent-42");
+            var agentConversation = DialogueConversation.Create("autonomous", "agent-42", "agent-42", "agent-42");
 
             var proposal = await service.ProposeAsync(
                 CreateRequest(agentConversation, payloadJson: "{}"),
@@ -387,7 +387,7 @@ public class ConfirmationServiceTests
             var repository = CreateRepository(databasePath);
             var executor = new FakeActionExecutor(ConfirmationActionExecutionResult.Success("{\"ok\":true}"));
             var service = CreateService(repository, executor);
-            var agentConversation = DialogueConversation.Create("autonomous", "agent-7", "agent-7");
+            var agentConversation = DialogueConversation.Create("autonomous", "agent-7", "agent-7", "agent-7");
 
             var proposal = await service.ProposeAsync(
                 CreateRequest(agentConversation, payloadJson: "{}"),
@@ -419,7 +419,7 @@ public class ConfirmationServiceTests
             var repository = CreateRepository(databasePath);
             var executor = new FakeActionExecutor(ConfirmationActionExecutionResult.Success("{}"));
             var service = CreateService(repository, executor);
-            var agentConversation = DialogueConversation.Create("autonomous", "agent-9", "agent-9");
+            var agentConversation = DialogueConversation.Create("autonomous", "agent-9", "agent-9", "agent-9");
 
             var proposal = await service.ProposeAsync(
                 CreateRequest(agentConversation, payloadJson: "{}"),
@@ -444,7 +444,7 @@ public class ConfirmationServiceTests
         {
             var repository = CreateRepository(databasePath);
             var service = CreateService(repository);
-            var agentConversation = DialogueConversation.Create("autonomous", "agent-x", "agent-x");
+            var agentConversation = DialogueConversation.Create("autonomous", "agent-x", "agent-x", "agent-x");
 
             // Предложение с истёкшим сроком не должно попасть в список ожидающих.
             var expiredRequest = new ConfirmationProposalRequest(

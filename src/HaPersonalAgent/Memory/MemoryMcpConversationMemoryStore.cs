@@ -46,14 +46,24 @@ public sealed class MemoryMcpConversationMemoryStore : IConversationMemoryStore
     public Task<ConversationSummaryMemory?> GetConversationSummaryAsync(string conversationKey, CancellationToken cancellationToken) =>
         _inner.GetConversationSummaryAsync(conversationKey, cancellationToken);
 
-    public async Task UpsertConversationSummaryAsync(ConversationSummaryMemory summaryMemory, CancellationToken cancellationToken)
+    public async Task UpsertConversationSummaryAsync(
+        ConversationSummaryMemory summaryMemory,
+        CancellationToken cancellationToken,
+        string? refreshReason = null)
     {
-        await _inner.UpsertConversationSummaryAsync(summaryMemory, cancellationToken);
+        await _inner.UpsertConversationSummaryAsync(summaryMemory, cancellationToken, refreshReason);
         await MirrorSummaryAsync(summaryMemory, cancellationToken);
     }
 
     public Task ClearConversationSummaryAsync(string conversationKey, CancellationToken cancellationToken) =>
         _inner.ClearConversationSummaryAsync(conversationKey, cancellationToken);
+
+    // История версий локальная: в Memory MCP под одним dedupKey живёт только актуальная summary.
+    public Task<IReadOnlyList<ConversationSummaryVersion>> GetConversationSummaryVersionsAsync(
+        string conversationKey,
+        int limit,
+        CancellationToken cancellationToken) =>
+        _inner.GetConversationSummaryVersionsAsync(conversationKey, limit, cancellationToken);
 
     private async Task MirrorSummaryAsync(ConversationSummaryMemory summary, CancellationToken cancellationToken)
     {
@@ -88,6 +98,9 @@ public sealed class MemoryMcpConversationMemoryStore : IConversationMemoryStore
 
     public Task<int> GetConversationMessageCountAsync(string conversationKey, CancellationToken cancellationToken) =>
         _inner.GetConversationMessageCountAsync(conversationKey, cancellationToken);
+
+    public Task<int> GetArchivedConversationMessageCountAsync(string conversationKey, CancellationToken cancellationToken) =>
+        _inner.GetArchivedConversationMessageCountAsync(conversationKey, cancellationToken);
 
     public Task AppendConversationMessagesAsync(string conversationKey, IEnumerable<AgentConversationMessage> messages, CancellationToken cancellationToken) =>
         _inner.AppendConversationMessagesAsync(conversationKey, messages, cancellationToken);

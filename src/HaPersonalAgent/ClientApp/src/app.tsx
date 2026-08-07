@@ -3,17 +3,22 @@ import {
   getContext,
   getHealth,
   getHistory,
+  getIdentity,
   getSummary,
+  getSummaryVersions,
   listAgents,
   pauseAllAgents,
   resetContext,
+  rollbackSummary,
   runAgentNow,
   streamTurn,
   type AgentSummary,
   type ContextSnapshot,
   type ExecutionProfile,
   type HealthResponse,
+  type IdentityResponse,
   type SummaryResponse,
+  type SummaryVersionItem,
 } from './api';
 import { AgentCreateView, AgentDetailView, formatDateTime, scheduleLabel } from './agents';
 
@@ -727,6 +732,7 @@ function MessageView(props: { message: ChatMessage }) {
 
 function ContextTab(props: { conversationId: string }) {
   const [snapshot, setSnapshot] = useState<ContextSnapshot | null>(null);
+  const [identity, setIdentity] = useState<IdentityResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -741,6 +747,14 @@ function ContextTab(props: { conversationId: string }) {
 
   useEffect(load, [load]);
 
+  // HPA-059: личность отдельным запросом — она не зависит от выбранного разговора и нужна, даже когда
+  // снимок контекста не загрузился.
+  useEffect(() => {
+    getIdentity()
+      .then(setIdentity)
+      .catch(() => setIdentity(null));
+  }, []);
+
   return (
     <div class="panel-pad">
       <div class="panel-head">
@@ -749,11 +763,13 @@ function ContextTab(props: { conversationId: string }) {
           Обновить
         </button>
       </div>
+      {identity && <IdentityCard identity={identity} />}
       {loading && <div class="state">Загрузка…</div>}
       {error && <div class="state state--error">{error}</div>}
       {snapshot && !loading && (
         <div class="metrics">
-          <Metric k="Сообщений в истории" v={snapshot.storedMessageCount} />
+          <Metric k="Сообщений в окне" v={snapshot.storedMessageCount} />
+          <Metric k="В архиве" v={snapshot.archivedMessageCount} sub="вышли за окно, не удалены" />
           <Metric k="Загружено / окно" v={`${snapshot.loadedHistoryMessageCount} / ${snapshot.maxContextMessages}`} />
           <Metric k="Сырых событий" v={snapshot.rawEventCount} />
           <Metric k="Токенов (оценка)" v={snapshot.estimatedContextTokenCount} sub="история + summary" />
@@ -771,21 +787,71 @@ function ContextTab(props: { conversationId: string }) {
   );
 }
 
+/**
+ * HPA-059: показывает, под каким пользователем Home Assistant ведётся диалог, и его user id —
+ * ровно то значение, которое вписывают в опцию аддона telegram_user_links, чтобы бот и веб-панель
+ * стали одной сессией памяти.
+ */
+function IdentityCard(props: { identity: IdentityResponse }) {
+  const { identity } = props;
+
+  if (!identity.isHomeAssistantUser) {
+    return (
+      <div class="state">
+        Прямой доступ мимо Home Assistant Ingress: диалог ведётся под общим локальным профилем{' '}
+        <code>{identity.subject}</code>. Откройте панель через Home Assistant, чтобы память привязалась к вашему
+        пользователю.
+      </div>
+    );
+  }
+
+  return (
+    <div class="state">
+      Диалог ведётся от имени <strong>{identity.displayName ?? 'пользователя Home Assistant'}</strong>. Ваш HA user
+      id: <code>{identity.homeAssistantUserId}</code>. Чтобы Telegram попал в эту же сессию памяти, укажите в
+      настройках аддона <code>telegram_user_links</code> значение{' '}
+      <code>&lt;telegram_user_id&gt;:{identity.homeAssistantUserId}</code>.
+    </div>
+  );
+}
+
 function MemoryTab(props: { conversationId: string }) {
   const [summary, setSummary] = useState<SummaryResponse | null>(null);
+  const [versions, setVersions] = useState<SummaryVersionItem[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
 
   const load = useCallback(() => {
     setLoading(true);
     setError(null);
-    getSummary(props.conversationId)
-      .then((data) => setSummary(data))
+    Promise.all([getSummary(props.conversationId), getSummaryVersions(props.conversationId)])
+      .then(([current, history]) => {
+        setSummary(current);
+        setVersions(history);
+      })
       .catch((e: Error) => setError(e.message))
       .finally(() => setLoading(false));
   }, [props.conversationId]);
 
   useEffect(load, [load]);
+
+  // HPA-060: откат идёт вперёд — текст выбранной версии становится новой, поэтому и его можно откатить.
+  const rollback = useCallback(
+    (version: number) => {
+      setBusy(true);
+      setNotice(null);
+      rollbackSummary(props.conversationId, version)
+        .then((result) => {
+          setNotice(result.message);
+          load();
+        })
+        .catch((e: Error) => setError(e.message))
+        .finally(() => setBusy(false));
+    },
+    [props.conversationId, load],
+  );
 
   return (
     <div class="panel-pad">
@@ -797,6 +863,7 @@ function MemoryTab(props: { conversationId: string }) {
       </div>
       {loading && <div class="state">Загрузка…</div>}
       {error && <div class="state state--error">{error}</div>}
+      {notice && <div class="state">{notice}</div>}
       {summary && !loading && !summary.present && (
         <div class="state">
           Persisted summary для этого чата пока нет. Он собирается автоматически по мере накопления истории.
@@ -809,6 +876,36 @@ function MemoryTab(props: { conversationId: string }) {
             <span class="version">обновлён {summary.updatedUtc ?? '—'}</span>
           </div>
           <div class="summary-box">{summary.summary}</div>
+        </>
+      )}
+      {!loading && versions.length > 1 && (
+        <>
+          <div class="panel-head">
+            <h2>История версий</h2>
+            <button class="mini" type="button" disabled={busy} onClick={() => rollback(0)}>
+              Откатить на предыдущую
+            </button>
+          </div>
+          <div class="metrics">
+            {versions.map((item) => (
+              <div class="metric" key={item.version}>
+                <div class="metric-k">
+                  v{item.version} · {item.reason ?? 'n/a'}
+                </div>
+                <div class="metric-sub">
+                  {formatDateTime(item.createdUtc)} · {item.summary.length} симв.
+                </div>
+                <button
+                  class="mini"
+                  type="button"
+                  disabled={busy || item.version === summary?.version}
+                  onClick={() => rollback(item.version)}
+                >
+                  Откатить сюда
+                </button>
+              </div>
+            ))}
+          </div>
         </>
       )}
     </div>

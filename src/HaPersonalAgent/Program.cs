@@ -39,6 +39,8 @@ builder.Services.AddWebSearch();
 builder.Services.AddTelegramGateway();
 builder.Services.AddHostedService<Worker>();
 builder.Services.AddHostedService<MemoryMcpBackfillService>();
+// HPA-061: чистка журнала по политике хранения; по умолчанию выключена (raw_event_retention_days = 0).
+builder.Services.AddHostedService<HaPersonalAgent.Storage.RawEventRetentionService>();
 
 // Bind Kestrel to the ingress port (only when the Web UI is enabled) before the app is built.
 builder.ConfigureAgentWebHost();

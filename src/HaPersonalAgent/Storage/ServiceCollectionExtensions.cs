@@ -19,6 +19,8 @@ public static class ServiceCollectionExtensions
 
         services.AddSingleton<SqliteConnectionFactory>();
         services.AddSingleton<AgentStateRepository>();
+        // HPA-059: адаптер держит per-process набор уже проверенных ключей, поэтому обязан быть singleton.
+        services.AddSingleton<Identity.ConversationIdentityAdopter>();
         services.AddSingleton<SqliteConversationMemoryStore>();
         services.AddSingleton<IConversationMemoryStore>(provider =>
         {

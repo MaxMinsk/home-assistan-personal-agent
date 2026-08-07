@@ -24,7 +24,7 @@ public class DialogueServiceTests
             var repository = CreateRepository(databasePath);
             var runtime = new FakeAgentRuntime("hello back");
             var service = CreateService(repository, runtime);
-            var conversation = DialogueConversation.Create("web-ui", "session-1", "user-1");
+            var conversation = DialogueConversation.Create("web-ui", "session-1", "user-1", "user-1");
 
             await service.SendUserMessageAsync(
                 DialogueRequest.Create(conversation, "hello", "web-test"),
@@ -40,7 +40,7 @@ public class DialogueServiceTests
                 CancellationToken.None);
 
             Assert.Equal("web-test", runtime.Calls.Single().Context.CorrelationId);
-            Assert.Equal("web-ui:session-1:user-1", runtime.Calls.Single().Context.ConversationKey);
+            Assert.Equal("user:user-1", runtime.Calls.Single().Context.ConversationKey);
             Assert.Equal("user-1", runtime.Calls.Single().Context.ParticipantId);
             Assert.Equal(new[] { "hello", "hello back" }, stored.Select(message => message.Text));
             Assert.Equal(
@@ -62,7 +62,7 @@ public class DialogueServiceTests
 
         try
         {
-            var conversation = DialogueConversation.Create("web", "session-1", "session-1");
+            var conversation = DialogueConversation.Create("web", "session-1", "session-1", "session-1");
 
             var firstRepository = CreateRepository(databasePath);
             await CreateService(firstRepository, new FakeAgentRuntime("привет обратно")).SendUserMessageAsync(
@@ -77,7 +77,7 @@ public class DialogueServiceTests
             Assert.Equal(AgentConversationRole.User, restored[0].Role);
             Assert.Equal(AgentConversationRole.Assistant, restored[1].Role);
 
-            var emptyConversation = DialogueConversation.Create("web", "session-2", "session-2");
+            var emptyConversation = DialogueConversation.Create("web", "session-2", "session-2", "session-2");
             var noHistory = await CreateService(CreateRepository(databasePath), new FakeAgentRuntime("unused"))
                 .GetRecentMessagesAsync(emptyConversation, CancellationToken.None);
             Assert.Empty(noHistory);
@@ -97,7 +97,7 @@ public class DialogueServiceTests
         {
             var repository = CreateRepository(databasePath);
             var service = CreateService(repository, new FakeAgentRuntime("unused"));
-            var conversation = DialogueConversation.Create("web-ui", "session-1", "user-1");
+            var conversation = DialogueConversation.Create("web-ui", "session-1", "user-1", "user-1");
             await repository.AppendConversationMessagesAsync(
                 DialogueConversationKey.Create(conversation),
                 new[] { new AgentConversationMessage(AgentConversationRole.User, "clear me", DateTimeOffset.UtcNow) },
@@ -150,7 +150,7 @@ public class DialogueServiceTests
             var repository = CreateRepository(databasePath);
             var runtime = new FakeAgentRuntime("unused");
             var service = CreateService(repository, runtime);
-            var conversation = DialogueConversation.Create("telegram", "200", "100");
+            var conversation = DialogueConversation.Create("telegram", "200", "100", "100");
 
             await service.RecordSystemNotificationAsync(
                 DialogueSystemNotification.Create(
@@ -196,7 +196,7 @@ public class DialogueServiceTests
                 "Продолжаем диалог.",
             });
             var service = CreateService(repository, runtime);
-            var conversation = DialogueConversation.Create("telegram", "200", "100");
+            var conversation = DialogueConversation.Create("telegram", "200", "100", "100");
 
             var firstResponse = await service.SendUserMessageAsync(
                 DialogueRequest.Create(conversation, "Привет", "run-1"),
@@ -247,7 +247,7 @@ public class DialogueServiceTests
                 ("Второй ответ.", null),
             });
             var service = CreateService(repository, runtime);
-            var conversation = DialogueConversation.Create("telegram", "200", "100");
+            var conversation = DialogueConversation.Create("telegram", "200", "100", "100");
             var conversationKey = DialogueConversationKey.Create(conversation);
 
             await service.SendUserMessageAsync(
@@ -291,7 +291,7 @@ public class DialogueServiceTests
                 ("Второй ответ.", "Пользователь тренирует выдержку на прогулке."),
             });
             var service = CreateService(repository, runtime);
-            var conversation = DialogueConversation.Create("telegram", "200", "100");
+            var conversation = DialogueConversation.Create("telegram", "200", "100", "100");
             var conversationKey = DialogueConversationKey.Create(conversation);
 
             await service.SendUserMessageAsync(
@@ -329,7 +329,7 @@ public class DialogueServiceTests
                 ("Третий ответ.", null),
             });
             var service = CreateService(repository, runtime);
-            var conversation = DialogueConversation.Create("telegram", "200", "100");
+            var conversation = DialogueConversation.Create("telegram", "200", "100", "100");
             var conversationKey = DialogueConversationKey.Create(conversation);
 
             await service.SendUserMessageAsync(
@@ -385,7 +385,7 @@ public class DialogueServiceTests
                     StateDatabasePath = databasePath,
                     ConversationContextMaxTurns = 1,
                 });
-            var conversation = DialogueConversation.Create("telegram", "200", "100");
+            var conversation = DialogueConversation.Create("telegram", "200", "100", "100");
             var conversationKey = DialogueConversationKey.Create(conversation);
 
             await service.SendUserMessageAsync(
@@ -442,7 +442,7 @@ public class DialogueServiceTests
                     ConversationContextMaxTurns = 1,
                     MemoryRetrievalMode = AgentOptions.MemoryRetrievalModeOnDemandTool,
                 });
-            var conversation = DialogueConversation.Create("telegram", "200", "100");
+            var conversation = DialogueConversation.Create("telegram", "200", "100", "100");
 
             await service.SendUserMessageAsync(
                 DialogueRequest.Create(conversation, "alpha likes tea", "run-1"),
@@ -475,7 +475,7 @@ public class DialogueServiceTests
         {
             var repository = CreateRepository(databasePath);
             var service = CreateService(repository, new FakeAgentRuntime("unused"));
-            var conversation = DialogueConversation.Create("telegram", "200", "100");
+            var conversation = DialogueConversation.Create("telegram", "200", "100", "100");
             var key = DialogueConversationKey.Create(conversation);
             var now = DateTimeOffset.UtcNow;
 
@@ -545,7 +545,7 @@ public class DialogueServiceTests
             var repository = CreateRepository(databasePath);
             var runtime = new FakeAgentRuntime("ok");
             var service = CreateService(repository, runtime);
-            var conversation = DialogueConversation.Create("telegram", "200", "100");
+            var conversation = DialogueConversation.Create("telegram", "200", "100", "100");
             var key = DialogueConversationKey.Create(conversation);
             var now = DateTimeOffset.UtcNow;
 
@@ -593,7 +593,7 @@ public class DialogueServiceTests
             var repository = CreateRepository(databasePath);
             var now = DateTimeOffset.UtcNow;
             await repository.AppendConversationMessagesAsync(
-                "telegram:200:100",
+                "user:100",
                 new[]
                 {
                     new AgentConversationMessage(AgentConversationRole.User, "Привет", now),
@@ -601,12 +601,12 @@ public class DialogueServiceTests
                 },
                 CancellationToken.None);
             var latestMessageId = await repository.GetLatestConversationMessageIdAsync(
-                "telegram:200:100",
+                "user:100",
                 CancellationToken.None);
             Assert.True(latestMessageId.HasValue);
             await repository.UpsertConversationSummaryAsync(
                 new ConversationSummaryMemory(
-                    "telegram:200:100",
+                    "user:100",
                     "старый summary",
                     now,
                     latestMessageId!.Value,
@@ -618,7 +618,7 @@ public class DialogueServiceTests
                 ("service response", "новый summary"),
             });
             var service = CreateService(repository, runtime);
-            var conversation = DialogueConversation.Create("telegram", "200", "100");
+            var conversation = DialogueConversation.Create("telegram", "200", "100", "100");
 
             var result = await service.RefreshPersistedSummaryAsync(
                 conversation,
@@ -626,11 +626,11 @@ public class DialogueServiceTests
                 CancellationToken.None);
 
             var stored = await repository.GetConversationMessagesAsync(
-                "telegram:200:100",
+                "user:100",
                 10,
                 CancellationToken.None);
             var summary = await repository.GetConversationSummaryAsync(
-                "telegram:200:100",
+                "user:100",
                 CancellationToken.None);
 
             Assert.Single(runtime.Calls);
@@ -663,7 +663,7 @@ public class DialogueServiceTests
             var repository = CreateRepository(databasePath);
             var runtime = new FakeAgentRuntime("unused");
             var service = CreateService(repository, runtime);
-            var conversation = DialogueConversation.Create("telegram", "200", "100");
+            var conversation = DialogueConversation.Create("telegram", "200", "100", "100");
 
             var result = await service.RefreshPersistedSummaryAsync(
                 conversation,
@@ -674,6 +674,143 @@ public class DialogueServiceTests
             Assert.True(result.IsConfigured);
             Assert.False(result.IsUpdated);
             Assert.Contains("нет истории", result.Message, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            DeleteTemporaryDatabaseDirectory(databasePath);
+        }
+    }
+
+    // HPA-060: рекурсивное слияние переносит ошибку одной свёртки во все следующие версии, поэтому откат —
+    // единственный способ починить испорченную долгую память без полного сброса контекста.
+    [Fact]
+    public async Task Rollback_restores_a_previous_summary_as_a_new_version()
+    {
+        var databasePath = CreateTemporaryDatabasePath();
+
+        try
+        {
+            var repository = CreateRepository(databasePath);
+            var service = CreateService(repository, new FakeAgentRuntime("unused"));
+            var conversation = DialogueConversation.Create("telegram", "200", "100", "100");
+            var conversationKey = DialogueConversationKey.Create(conversation);
+
+            await repository.AppendConversationMessagesAsync(
+                conversationKey,
+                new[] { new AgentConversationMessage(AgentConversationRole.User, "seed", DateTimeOffset.UtcNow) },
+                CancellationToken.None);
+            var latestMessageId = await repository.GetLatestConversationMessageIdAsync(conversationKey, CancellationToken.None);
+            await repository.UpsertConversationSummaryAsync(
+                new ConversationSummaryMemory(conversationKey, "хорошая память", DateTimeOffset.UtcNow, latestMessageId!.Value, 1),
+                CancellationToken.None,
+                PersistedSummaryRefreshReasons.Missing);
+            await repository.UpsertConversationSummaryAsync(
+                new ConversationSummaryMemory(conversationKey, "испорченная свёртка", DateTimeOffset.UtcNow, latestMessageId.Value, 2),
+                CancellationToken.None,
+                PersistedSummaryRefreshReasons.Threshold);
+
+            var result = await service.RollbackPersistedSummaryAsync(conversation, targetVersion: 1, CancellationToken.None);
+
+            var current = await repository.GetConversationSummaryAsync(conversationKey, CancellationToken.None);
+
+            Assert.True(result.IsUpdated);
+            Assert.Equal("хорошая память", current!.Summary);
+            // Откат идёт ВПЕРЁД: история остаётся append-only, поэтому и сам откат можно откатить.
+            Assert.Equal(3, current.SummaryVersion);
+        }
+        finally
+        {
+            DeleteTemporaryDatabaseDirectory(databasePath);
+        }
+    }
+
+    [Fact]
+    public async Task Rollback_without_a_version_returns_to_the_previous_one()
+    {
+        var databasePath = CreateTemporaryDatabasePath();
+
+        try
+        {
+            var repository = CreateRepository(databasePath);
+            var service = CreateService(repository, new FakeAgentRuntime("unused"));
+            var conversation = DialogueConversation.Create("telegram", "200", "100", "100");
+            var conversationKey = DialogueConversationKey.Create(conversation);
+
+            await repository.AppendConversationMessagesAsync(
+                conversationKey,
+                new[] { new AgentConversationMessage(AgentConversationRole.User, "seed", DateTimeOffset.UtcNow) },
+                CancellationToken.None);
+            var latestMessageId = await repository.GetLatestConversationMessageIdAsync(conversationKey, CancellationToken.None);
+            await repository.UpsertConversationSummaryAsync(
+                new ConversationSummaryMemory(conversationKey, "было хорошо", DateTimeOffset.UtcNow, latestMessageId!.Value, 1),
+                CancellationToken.None,
+                PersistedSummaryRefreshReasons.Missing);
+            await repository.UpsertConversationSummaryAsync(
+                new ConversationSummaryMemory(conversationKey, "стало плохо", DateTimeOffset.UtcNow, latestMessageId.Value, 2),
+                CancellationToken.None,
+                PersistedSummaryRefreshReasons.Threshold);
+
+            var result = await service.RollbackPersistedSummaryAsync(conversation, targetVersion: 0, CancellationToken.None);
+
+            var current = await repository.GetConversationSummaryAsync(conversationKey, CancellationToken.None);
+
+            Assert.True(result.IsUpdated);
+            Assert.Equal("было хорошо", current!.Summary);
+        }
+        finally
+        {
+            DeleteTemporaryDatabaseDirectory(databasePath);
+        }
+    }
+
+    [Fact]
+    public async Task Rollback_reports_plainly_when_there_is_nothing_to_roll_back_to()
+    {
+        var databasePath = CreateTemporaryDatabasePath();
+
+        try
+        {
+            var repository = CreateRepository(databasePath);
+            var service = CreateService(repository, new FakeAgentRuntime("unused"));
+            var conversation = DialogueConversation.Create("telegram", "200", "100", "100");
+
+            var result = await service.RollbackPersistedSummaryAsync(conversation, targetVersion: 0, CancellationToken.None);
+
+            Assert.False(result.IsUpdated);
+            Assert.Contains("пуста", result.Message, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            DeleteTemporaryDatabaseDirectory(databasePath);
+        }
+    }
+
+    [Fact]
+    public async Task Rollback_to_an_unknown_version_lists_what_is_available()
+    {
+        var databasePath = CreateTemporaryDatabasePath();
+
+        try
+        {
+            var repository = CreateRepository(databasePath);
+            var service = CreateService(repository, new FakeAgentRuntime("unused"));
+            var conversation = DialogueConversation.Create("telegram", "200", "100", "100");
+            var conversationKey = DialogueConversationKey.Create(conversation);
+
+            await repository.AppendConversationMessagesAsync(
+                conversationKey,
+                new[] { new AgentConversationMessage(AgentConversationRole.User, "seed", DateTimeOffset.UtcNow) },
+                CancellationToken.None);
+            var latestMessageId = await repository.GetLatestConversationMessageIdAsync(conversationKey, CancellationToken.None);
+            await repository.UpsertConversationSummaryAsync(
+                new ConversationSummaryMemory(conversationKey, "единственная", DateTimeOffset.UtcNow, latestMessageId!.Value, 1),
+                CancellationToken.None,
+                PersistedSummaryRefreshReasons.Missing);
+
+            var result = await service.RollbackPersistedSummaryAsync(conversation, targetVersion: 99, CancellationToken.None);
+
+            Assert.False(result.IsUpdated);
+            Assert.Contains("Доступные версии: 1", result.Message, StringComparison.Ordinal);
         }
         finally
         {

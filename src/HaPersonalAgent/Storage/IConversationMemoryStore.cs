@@ -24,6 +24,11 @@ public interface IConversationMemoryStore
         string conversationKey,
         CancellationToken cancellationToken);
 
+    // HPA-061: окно больше не уничтожает сообщения — архивные видно отдельным счётчиком.
+    Task<int> GetArchivedConversationMessageCountAsync(
+        string conversationKey,
+        CancellationToken cancellationToken);
+
     Task AppendConversationMessagesAsync(
         string conversationKey,
         IEnumerable<AgentConversationMessage> messages,
@@ -49,10 +54,17 @@ public interface IConversationMemoryStore
 
     Task UpsertConversationSummaryAsync(
         ConversationSummaryMemory summaryMemory,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        string? refreshReason = null);
 
     Task ClearConversationSummaryAsync(
         string conversationKey,
+        CancellationToken cancellationToken);
+
+    // Rolling summary history (HPA-060): без неё одна плохая свёртка необратимо стирала долгую память.
+    Task<IReadOnlyList<ConversationSummaryVersion>> GetConversationSummaryVersionsAsync(
+        string conversationKey,
+        int limit,
         CancellationToken cancellationToken);
 
     // Raw events (dialogue audit log).

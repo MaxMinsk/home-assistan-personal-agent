@@ -25,17 +25,20 @@ public sealed class AgentMafFactory
 
     private readonly AgentToolCatalog _toolCatalog;
     private readonly AgentCompactionPipelineFactory _compactionPipelineFactory;
+    private readonly LlmExecutionPlanner _executionPlanner;
     private readonly ILoggerFactory _loggerFactory;
     private readonly IServiceProvider _serviceProvider;
 
     public AgentMafFactory(
         AgentToolCatalog toolCatalog,
         AgentCompactionPipelineFactory compactionPipelineFactory,
+        LlmExecutionPlanner executionPlanner,
         ILoggerFactory loggerFactory,
         IServiceProvider serviceProvider)
     {
         _toolCatalog = toolCatalog ?? throw new ArgumentNullException(nameof(toolCatalog));
         _compactionPipelineFactory = compactionPipelineFactory ?? throw new ArgumentNullException(nameof(compactionPipelineFactory));
+        _executionPlanner = executionPlanner ?? throw new ArgumentNullException(nameof(executionPlanner));
         _loggerFactory = loggerFactory ?? throw new ArgumentNullException(nameof(loggerFactory));
         _serviceProvider = serviceProvider ?? throw new ArgumentNullException(nameof(serviceProvider));
     }
@@ -96,10 +99,25 @@ public sealed class AgentMafFactory
             executionPlan,
             _loggerFactory.CreateLogger<LlmRequestLoggingChatClient>());
 
+        // HPA-062: свёртка долгой памяти получает СВОЙ клиент — своя модель (llm_summarization_model, по
+        // умолчанию небольшая роутерная) и своя request policy, построенная по профилю Summarization.
+        // Иначе память сворачивалась моделью текущего хода: глубокий ход тянул дорогую свёртку, дешёвый —
+        // портил качество долгой памяти, и per-bucket routing (HPA-053) до памяти не доходил.
+        var summarizationPlan = _executionPlanner.CreatePlan(llmOptions, LlmExecutionProfile.Summarization);
+        var summarizationChatClient = new ChatClient(
+            model: llmOptions.ResolveSummarizationModel(),
+            credential: new ApiKeyCredential(llmOptions.ApiKey),
+            options: CreateOpenAIClientOptions(
+                llmOptions,
+                summarizationPlan,
+                _loggerFactory,
+                reasoningDiagnostics,
+                reasoningStore: null));
+
         aiChatClient = aiChatClient.AsBuilder()
             .UseAIContextProviders(new CompactionProvider(
                 _compactionPipelineFactory.CreatePipeline(
-                    chatClient,
+                    summarizationChatClient,
                     llmOptions,
                     context,
                     compactionDiagnostics),
