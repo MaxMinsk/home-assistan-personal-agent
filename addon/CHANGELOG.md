@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.16.1
+
+- **Messages you send in Telegram now show up in the panel without reloading it.** With Telegram linked to your Home Assistant user (0.16.0), the two share one conversation — but the panel only fetched the history when the page first loaded, so anything written in the bot stayed invisible until you refreshed. The chat now reloads the conversation whenever you switch back to the tab. It deliberately does not refresh while an answer is streaming, so a reply being typed out is never wiped. (HPA-064.)
+- **The add-on log now says which person a Telegram message resolved to.** Every incoming update logs the Telegram user id, the resolved subject, whether `telegram_user_links` matched it, and the resulting conversation key — so when the bot and the panel do not share a conversation you can see immediately whether the link took effect. (HPA-064.)
+- Note: if the panel's **Контекст** tab shows a `local:default` subject instead of `ha:…`, Home Assistant is not passing the ingress user header — that happens when the panel is opened over a directly exposed port rather than through Home Assistant. In that case the panel and Telegram will not share a conversation regardless of the link; open the panel through Home Assistant.
+
+
 ## 0.16.0
 
 - **Your conversation is now tied to you, not to a browser tab.** Until now the web chat identified you by a random id stored in your browser, so opening the panel from another browser, another address (`homeassistant.local` vs the IP vs your Nabu Casa URL), a private window, or a reinstalled companion app started a *brand new* conversation — which looked exactly like "the agent forgot everything", while the real history sat unreachable in the database. The panel now identifies you as your Home Assistant user, so one person means one memory everywhere. History recorded under the old scheme is adopted automatically on first use. (HPA-059.)

@@ -125,6 +125,18 @@ public sealed class TelegramUpdateHandler
 
         var conversation = CreateConversation(chatId, userId, telegramOptions);
 
+        // HPA-064: без этой строки невозможно понять, почему Telegram не сошёлся с веб-панелью в одну
+        // сессию: в логе не было видно ни резолвнутого subject'а, ни того, сработала ли привязка.
+        // IsLinked=false при непустой настройке означает, что в telegram_user_links нет ЭТОГО user id.
+        _logger.LogInformation(
+            "Telegram update {TelegramUpdateId} resolved identity: user {TelegramUserId} -> subject {Subject} (linked {IsLinked}, configured links {ConfiguredLinkCount}), conversation key {ConversationKey}.",
+            update.Id,
+            userId,
+            conversation.Subject,
+            conversation.Subject.StartsWith($"{DialogueSubject.HomeAssistantPrefix}:", StringComparison.Ordinal),
+            TelegramUserLinkMap.Parse(telegramOptions.UserLinks).Count,
+            DialogueConversationKey.Create(conversation));
+
         // HPA-032: reply на бриф автономного агента — это ответ АГЕНТУ, а не реплика в общий диалог.
         // Он кладётся в очередь агента и осознанно НЕ запускает его: попадёт в контекст следующего планового запуска.
         if (!text.StartsWith('/')

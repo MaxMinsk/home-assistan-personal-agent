@@ -111,7 +111,7 @@ export function App() {
   }, []);
 
   // Восстанавливаем ленту чата из персистентной истории: после перезагрузки/апдейта разговор не должен выглядеть «забытым».
-  useEffect(() => {
+  const reloadHistory = useCallback(() => {
     getHistory(conversationId)
       .then((history) => {
         if (history.length > 0) {
@@ -126,6 +126,26 @@ export function App() {
       })
       .catch(() => undefined);
   }, [conversationId]);
+
+  useEffect(reloadHistory, [reloadHistory]);
+
+  // HPA-064: Telegram и панель — одна сессия, поэтому написанное в боте должно появляться здесь без
+  // перезагрузки страницы. Тянем историю заново, когда вкладка снова становится активной. Во время
+  // стриминга ответа НЕ трогаем ленту: перерисовка затёрла бы сообщение, которое сейчас печатается.
+  useEffect(() => {
+    function refreshOnFocus() {
+      if (document.visibilityState === 'visible' && !busy) {
+        reloadHistory();
+      }
+    }
+
+    document.addEventListener('visibilitychange', refreshOnFocus);
+    window.addEventListener('focus', refreshOnFocus);
+    return () => {
+      document.removeEventListener('visibilitychange', refreshOnFocus);
+      window.removeEventListener('focus', refreshOnFocus);
+    };
+  }, [reloadHistory, busy]);
 
   const refreshAgents = useCallback(() => {
     listAgents()
