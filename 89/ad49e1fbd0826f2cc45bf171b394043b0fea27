@@ -1,0 +1,33 @@
+addon/CHANGELOG.md
+  s_ef9e8d7235fa81::t_4685cb6050270e 3-8
+addon/config.yaml
+  s_ef9e8d7235fa81::t_b07f22c0a11fff 2
+src/HaPersonalAgent/Agent/AgentMafFactory.cs
+  s_ef9e8d7235fa81::t_c7288544ba4f3f 104-113
+src/HaPersonalAgent/Agent/AgentRuntime.cs
+  s_ef9e8d7235fa81::t_a31d11f5fd3de6 228-229,245-246,277-278,288-291
+src/HaPersonalAgent/Autonomous/AutonomousAgentPromptBuilder.cs
+  s_ef9e8d7235fa81::t_4c969b23f52006 114-117
+src/HaPersonalAgent/Autonomous/AutonomousAgentRunner.cs
+  s_ef9e8d7235fa81::t_ebc124bd854498 91
+src/HaPersonalAgent/Autonomous/AutonomousReportChatClient.cs
+  s_ef9e8d7235fa81::t_46e02325572662 14,16-17,43,69-82
+tests/HaPersonalAgent.Tests/AutonomousReportTests.cs
+  s_ef9e8d7235fa81::t_fa7771d3fbc7e2 55,76,85-86,93-153,155-156,162
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.17",
+  "base_commit_sha": "89ad49e1fbd0826f2cc45bf171b394043b0fea27",
+  "prompts": {},
+  "sessions": {
+    "s_ef9e8d7235fa81": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21c78-8357-79e3-880c-cb275aca4af0",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "MaxMinsk <makes74@live.com>"
+    }
+  }
+}
