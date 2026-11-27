@@ -29,6 +29,8 @@ public sealed record AgentContext(
     /// <summary>Политика рискованных инструментов для этого run; отсутствие политики означает обычный интерактивный диалог.</summary>
     public AgentToolPolicy EffectiveToolPolicy => ToolPolicy ?? AgentToolPolicy.Default;
 
+    internal bool IsAutonomousResearch => Transport == Autonomous.AutonomousAgentRunner.TransportName;
+
     public static AgentContext Create(
         string? correlationId = null,
         IReadOnlyList<AgentConversationMessage>? conversationMessages = null,

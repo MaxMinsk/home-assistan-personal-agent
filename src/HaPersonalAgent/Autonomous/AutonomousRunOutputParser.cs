@@ -22,14 +22,10 @@ public static class AutonomousRunOutputParser
             return AutonomousRunOutput.Empty;
         }
 
-        var json = ExtractJsonObject(responseText);
-        if (json is not null)
+        var parsed = ParseReport(responseText, maxDurableFacts);
+        if (parsed is not null)
         {
-            var parsed = TryParseJson(json, maxDurableFacts);
-            if (parsed is not null)
-            {
-                return parsed;
-            }
+            return parsed;
         }
 
         // Модель ответила прозой — не теряем работу запуска, отдаём текст как сводку.
@@ -40,6 +36,9 @@ public static class AutonomousRunOutputParser
             Array.Empty<string>(),
             NextFocus: null);
     }
+
+    internal static AutonomousRunOutput? ParseReport(string responseText, int maxDurableFacts) =>
+        ExtractJsonObject(responseText) is { } json ? TryParseJson(json, maxDurableFacts) : null;
 
     private static AutonomousRunOutput? TryParseJson(string json, int maxDurableFacts)
     {

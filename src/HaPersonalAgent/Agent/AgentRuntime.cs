@@ -250,9 +250,10 @@ public sealed class AgentRuntime : IAgentRuntime
         _routingTelemetry.RecordExecutionBucket(
             executedBucket,
             fallbackApplied);
+        var result = AgentRuntimeResultFactory.CreateSuccessResponse(context, health, response, compactionDiagnostics.Snapshot());
         _diagnosticsLogger.LogRunCompleted(
             context.CorrelationId,
-            response.Text,
+            context.IsAutonomousResearch ? result.Text : response.Text,
             executedModel,
             decision.RoutingDecision.IsApplied,
             fallbackApplied,
@@ -260,11 +261,7 @@ public sealed class AgentRuntime : IAgentRuntime
         _diagnosticsLogger.LogReasoningDiagnostics(context.CorrelationId, executedPlan, reasoningDiagnostics, success: true);
         _diagnosticsLogger.LogCompactionDiagnostics(context.CorrelationId, compactionDiagnostics, success: true);
 
-        return AgentRuntimeResultFactory.CreateSuccessResponse(
-            context,
-            health,
-            response,
-            compactionDiagnostics.Snapshot());
+        return result;
     }
 
     private AgentRuntimeResponse CreateFailureResponse(

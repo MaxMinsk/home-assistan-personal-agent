@@ -479,7 +479,9 @@ public sealed class AgentToolCatalog
                 }, ToolJsonOptions);
             }
 
-            var normalizedTopK = Math.Clamp(topK <= 0 ? ConversationMemorySearchDefaultTopK : topK, 1, ConversationMemorySearchMaxTopK);
+            // В фоне оставляем небольшие страницы: несколько параллельных recall иначе занимают весь контекст.
+            var pageLimit = context.IsAutonomousResearch ? ConversationMemorySearchDefaultTopK : ConversationMemorySearchMaxTopK;
+            var normalizedTopK = Math.Clamp(topK <= 0 ? ConversationMemorySearchDefaultTopK : topK, 1, pageLimit);
             var normalizedOffset = Math.Max(0, offset);
             try
             {

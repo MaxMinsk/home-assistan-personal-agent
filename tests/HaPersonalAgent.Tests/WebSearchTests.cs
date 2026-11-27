@@ -171,6 +171,44 @@ public class WebSearchTests
         Assert.False(policy.AllowControlActions);
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("Теперь проведу веб-поиск.")]
+    [InlineData("""{"summary":" "}""")]
+    public async Task Missing_report_fails_without_consuming_replies_or_updating_continuity(string response)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var connection = new HaPersonalAgent.Storage.SqliteConnectionFactory(Options.Create(new AgentOptions
+            {
+                StateDatabasePath = Path.Combine(directory.FullName, "state.db"),
+            }));
+            var repository = new SqliteAutonomousAgentRepository(connection);
+            var ct = CancellationToken.None;
+            await repository.InitializeAsync(ct);
+            var definition = AutonomousAgentDefinition.Create("Агент", "Миссия", AutonomousAgentScheduleKind.Manual);
+            await repository.UpsertDefinitionAsync(definition, ct);
+            var continuity = AutonomousAgentContinuity.Empty(definition.Id) with { Focus = "Прошлый результат" };
+            await repository.UpsertContinuityAsync(continuity, ct);
+            var reply = AutonomousAgentInboxEntry.Create(definition.Id, "Новый ответ", AutonomousAgentReplySource.Telegram);
+            await repository.EnqueueReplyAsync(reply, ct);
+
+            var delivery = await CreateRunner(repository, new CapturingAgentRuntime(response)).RunAsync(definition, true, ct);
+
+            Assert.Null(delivery);
+            var run = Assert.Single(await repository.ListRunsAsync(definition.Id, 5, ct));
+            Assert.Equal(AutonomousAgentRunStatus.Failed, run.Status);
+            Assert.Contains("summary", run.Error);
+            Assert.Equal(reply.Id, Assert.Single(await repository.GetPendingRepliesAsync(definition.Id, ct)).Id);
+            Assert.Equal(continuity, await repository.GetContinuityAsync(definition.Id, ct));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     private static AutonomousAgentRunner CreateRunner(
         IAutonomousAgentRepository repository,
         IAgentRuntime runtime) =>
@@ -215,7 +253,7 @@ public class WebSearchTests
         }
     }
 
-    private sealed class CapturingAgentRuntime : IAgentRuntime
+    private sealed class CapturingAgentRuntime(string result = """{"summary":"ok","questions":[],"durableFacts":[]}""") : IAgentRuntime
     {
         public AgentContext? LastContext { get; private set; }
 
@@ -232,7 +270,7 @@ public class WebSearchTests
             return Task.FromResult(new AgentRuntimeResponse(
                 context.CorrelationId,
                 IsConfigured: true,
-                """{"summary":"ok","questions":[],"durableFacts":[]}""",
+                result,
                 GetHealth()));
         }
     }

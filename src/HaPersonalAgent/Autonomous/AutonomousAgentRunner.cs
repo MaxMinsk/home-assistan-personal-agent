@@ -92,12 +92,17 @@ public sealed class AutonomousAgentRunner : IAutonomousAgentRunner
                 return null;
             }
 
-            var output = AutonomousRunOutputParser.Parse(
-                response.Text,
-                definition.ToolScope.MaxDurableFactsPerRun);
+            var output = AutonomousRunOutputParser.ParseReport(response.Text, definition.ToolScope.MaxDurableFactsPerRun);
+            if (output is null)
+            {
+                const string error = "Модель завершила исследование без итогового отчёта с непустым полем summary.";
+                _logger.LogWarning("Autonomous run {CorrelationId}: {Reason}", run.CorrelationId, error);
+                await FailRunAsync(run with { ToolCallCount = Math.Min(runBudget.UsedToolCalls, runBudget.MaxToolCalls) }, error);
+                return null;
+            }
 
             var completed = run.Complete(
-                summary: ComposeRunSummary(output, response.Text),
+                summary: ComposeRunSummary(output),
                 questionsJson: output.Questions.Count > 0
                     ? JsonSerializer.Serialize(output.Questions, JsonOptions)
                     : null,
@@ -187,21 +192,17 @@ public sealed class AutonomousAgentRunner : IAutonomousAgentRunner
     /// Сводка для журнала запусков и UI: суть теперь в findings, поэтому склеиваем рамку + тезисы,
     /// чтобы вкладка «Запуски» показывала то же содержание, что и бриф в Telegram.
     /// </summary>
-    private static string ComposeRunSummary(AutonomousRunOutput output, string fallbackText)
+    private static string ComposeRunSummary(AutonomousRunOutput output)
     {
         var builder = new System.Text.StringBuilder();
-        if (!string.IsNullOrWhiteSpace(output.Summary))
-        {
-            builder.AppendLine(output.Summary.Trim());
-        }
+        builder.AppendLine(output.Summary);
 
         foreach (var finding in output.Findings)
         {
             builder.AppendLine($"• {finding}");
         }
 
-        var composed = builder.ToString().Trim();
-        return composed.Length > 0 ? composed : fallbackText;
+        return builder.ToString().Trim();
     }
 
     /// <summary>

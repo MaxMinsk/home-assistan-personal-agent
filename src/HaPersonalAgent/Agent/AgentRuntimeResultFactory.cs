@@ -1,4 +1,5 @@
 using Microsoft.Agents.AI;
+using Microsoft.Extensions.AI;
 
 namespace HaPersonalAgent.Agent;
 
@@ -38,6 +39,17 @@ public static class AgentRuntimeResultFactory
         ArgumentNullException.ThrowIfNull(health);
         ArgumentNullException.ThrowIfNull(response);
         ArgumentNullException.ThrowIfNull(compactionSnapshot);
+
+        if (context.IsAutonomousResearch)
+        {
+            // AgentResponse.Text склеивает реплики всех раундов, в том числе планы перед вызовом инструмента.
+            var last = response.Messages.LastOrDefault();
+            var report = last?.Role == ChatRole.Assistant
+                && !last.Contents.Any(content => content is FunctionCallContent)
+                ? last.Text
+                : string.Empty;
+            return new AgentRuntimeResponse(context.CorrelationId, true, report, health);
+        }
 
         var responseText = compactionSnapshot.SummarizationTriggered
             ? BuildSummarizationNotice(compactionSnapshot) + Environment.NewLine + Environment.NewLine + response.Text

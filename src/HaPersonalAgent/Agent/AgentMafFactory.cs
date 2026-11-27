@@ -99,6 +99,11 @@ public sealed class AgentMafFactory
             executionPlan,
             _loggerFactory.CreateLogger<LlmRequestLoggingChatClient>());
 
+        if (context.IsAutonomousResearch)
+        {
+            aiChatClient = new Autonomous.AutonomousReportChatClient(aiChatClient);
+        }
+
         // HPA-062: свёртка долгой памяти получает СВОЙ клиент — своя модель (llm_summarization_model, по
         // умолчанию небольшая роутерная) и своя request policy, построенная по профилю Summarization.
         // Иначе память сворачивалась моделью текущего хода: глубокий ход тянул дорогую свёртку, дешёвый —
