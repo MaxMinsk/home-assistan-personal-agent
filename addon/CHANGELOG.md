@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.16.3
+
+- Scheduled agents now stream the final research report on providers that support streaming. Report generation has a three-minute deadline and uses one request with shorter excerpts.
+- When the report times out, the run history shows the timeout and the number of tools used.
+
+
 ## 0.16.2
 
 - Scheduled research agents now use excerpts from their searches to write a final report when they reach the tool limit.

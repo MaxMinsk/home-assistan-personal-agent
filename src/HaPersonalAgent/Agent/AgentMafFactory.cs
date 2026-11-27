@@ -101,7 +101,16 @@ public sealed class AgentMafFactory
 
         if (context.IsAutonomousResearch)
         {
-            aiChatClient = new Autonomous.AutonomousReportChatClient(aiChatClient);
+            // Отдельный клиент для финала: один сетевой запрос без инструментов и повторных расходов на поиск.
+            // MAF: References~/agent-framework/dotnet/samples/02-agents/Agents/Agent_Step15_DeepResearch/Program.cs
+            var reportPlan = _executionPlanner.CreatePlan(llmOptions, LlmExecutionProfile.PureChat, LlmThinkingModes.Disabled);
+            var reportOptions = CreateOpenAIClientOptions(llmOptions, reportPlan, _loggerFactory, reasoningDiagnostics, null);
+            reportOptions.NetworkTimeout = Autonomous.AutonomousReportChatClient.ReportTimeout;
+            reportOptions.RetryPolicy = new ClientRetryPolicy(0);
+            var reportClient = new ChatClient(model, new ApiKeyCredential(llmOptions.ApiKey), reportOptions).AsIChatClient();
+            var loggedReportClient = new LlmRequestLoggingChatClient(reportClient, context.CorrelationId + "/report",
+                reportPlan, _loggerFactory.CreateLogger<LlmRequestLoggingChatClient>());
+            aiChatClient = new Autonomous.AutonomousReportChatClient(aiChatClient, loggedReportClient, reportPlan.Capabilities.SupportsStreaming);
         }
 
         // HPA-062: свёртка долгой памяти получает СВОЙ клиент — своя модель (llm_summarization_model, по

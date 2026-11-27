@@ -225,7 +225,8 @@ public sealed class AgentRuntime : IAgentRuntime
                     fallbackApplied: true,
                     reasoningDiagnostics,
                     compactionDiagnostics,
-                    status: null);
+                    status: null,
+                    exception: fallbackException);
             }
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
@@ -241,7 +242,8 @@ public sealed class AgentRuntime : IAgentRuntime
                 fallbackApplied,
                 reasoningDiagnostics,
                 compactionDiagnostics,
-                status: null);
+                status: null,
+                exception: exception);
         }
 
         var executedBucket = AgentRuntimeResultFactory.ResolveExecutionBucket(
@@ -272,7 +274,8 @@ public sealed class AgentRuntime : IAgentRuntime
         bool fallbackApplied,
         ReasoningRunDiagnostics reasoningDiagnostics,
         CompactionRunDiagnostics compactionDiagnostics,
-        int? status)
+        int? status,
+        Exception? exception = null)
     {
         var executedBucket = AgentRuntimeResultFactory.ResolveExecutionBucket(
             decision.RoutingDecision,
@@ -282,9 +285,9 @@ public sealed class AgentRuntime : IAgentRuntime
             fallbackApplied);
         _diagnosticsLogger.LogReasoningDiagnostics(context.CorrelationId, executedPlan, reasoningDiagnostics, success: false);
         _diagnosticsLogger.LogCompactionDiagnostics(context.CorrelationId, compactionDiagnostics, success: false);
-        return AgentRuntimeResultFactory.CreateProviderFailureResponse(
-            context,
-            health,
-            status);
+        var failure = AgentRuntimeResultFactory.CreateProviderFailureResponse(context, health, status);
+        return context.IsAutonomousResearch && exception is TimeoutException
+            ? failure with { Text = exception.Message }
+            : failure;
     }
 }

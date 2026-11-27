@@ -88,7 +88,7 @@ public sealed class AutonomousAgentRunner : IAutonomousAgentRunner
 
             if (!response.IsConfigured)
             {
-                await FailRunAsync(run, $"Agent runtime is not configured: {response.Text}");
+                await FailRunAsync(run with { ToolCallCount = Math.Min(runBudget.UsedToolCalls, runBudget.MaxToolCalls) }, response.Text);
                 return null;
             }
 

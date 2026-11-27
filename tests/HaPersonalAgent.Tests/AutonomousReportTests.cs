@@ -52,7 +52,7 @@ public class AutonomousReportTests
 
             return new ChatResponse(final);
         });
-        using var loop = new FunctionInvokingChatClient(new AutonomousReportChatClient(model)) { MaximumIterationsPerRequest = 1 };
+        using var loop = new FunctionInvokingChatClient(new AutonomousReportChatClient(model, model, streamReport: false)) { MaximumIterationsPerRequest = 1 };
         var agent = loop.AsAIAgent(tools: [
             AIFunctionFactory.Create(() => new string('я', 100_000), "memory_recall"),
             AIFunctionFactory.Create(() => url, "web_search"),
@@ -73,7 +73,7 @@ public class AutonomousReportTests
     public async Task Early_final_response_only_needs_recovery_when_report_is_missing(string initial, int expectedCalls)
     {
         var calls = 0;
-        using var client = new AutonomousReportChatClient(new ScriptedClient((_, options) =>
+        var model = new ScriptedClient((_, options) =>
         {
             if (++calls == 1)
             {
@@ -82,21 +82,84 @@ public class AutonomousReportTests
 
             Assert.Null(options!.Tools);
             return new ChatResponse(new ChatMessage(ChatRole.Assistant, """{"summary":"Готово"}"""));
-        }));
+        });
+        using var client = new AutonomousReportChatClient(model, model, streamReport: false);
 
         var result = await client.GetResponseAsync([new ChatMessage(ChatRole.User, "Миссия")]);
         Assert.Equal(expectedCalls, calls);
         Assert.Equal("""{"summary":"Готово"}""", result.Text);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Streamed_report_uses_a_separate_client_and_preserves_cancellation(bool interrupted)
+    {
+        var mainCalls = 0;
+        using var caller = new CancellationTokenSource();
+        var research = new ScriptedClient((_, _) =>
+        {
+            mainCalls++;
+            return new ChatResponse(new ChatMessage(ChatRole.Assistant, ""));
+        });
+        async IAsyncEnumerable<ChatResponseUpdate> Stream(
+            ChatOptions? options,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+        {
+            Assert.Null(options!.Tools);
+            Assert.Equal(2048, options.MaxOutputTokens);
+            yield return new ChatResponseUpdate(ChatRole.Assistant, "{\"summary\":");
+            await Task.Yield();
+            if (interrupted)
+            {
+                caller.Cancel();
+                ct.ThrowIfCancellationRequested();
+            }
+
+            yield return new ChatResponseUpdate(ChatRole.Assistant, "\"Готово\"}");
+        }
+        using var final = new ScriptedClient((_, _) => throw new InvalidOperationException("Unexpected buffered request"), Stream);
+        using var client = new AutonomousReportChatClient(research, final, true);
+        var task = client.GetResponseAsync([new ChatMessage(ChatRole.User, "Миссия")], cancellationToken: caller.Token);
+        if (interrupted)
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task);
+        }
+        else
+        {
+            Assert.Equal("""{"summary":"Готово"}""", (await task).Text);
+        }
+        Assert.Equal(1, mainCalls);
+    }
+
+    [Fact]
+    public async Task Report_transport_timeout_is_explained_and_does_not_restart_research()
+    {
+        var calls = 0;
+        var provider = new ScriptedClient((_, _) =>
+        {
+            calls++;
+            throw new TaskCanceledException("Transport timeout");
+        });
+        using var client = new AutonomousReportChatClient(provider, provider, false);
+        var history = new ChatMessage[] {
+            new(ChatRole.User, "Миссия"),
+            new(ChatRole.Tool, [new FunctionResultContent("a", "Найден источник")]),
+        };
+        var error = await Assert.ThrowsAsync<TimeoutException>(() => client.GetResponseAsync(history));
+        Assert.Contains("итогового отчёта", error.Message);
+        Assert.Equal(1, calls);
+    }
+
     /// <summary>Подставной провайдер пошагово проверяет запросы синхронного по форме фонового цикла.</summary>
-    private sealed class ScriptedClient(Func<IEnumerable<ChatMessage>, ChatOptions?, ChatResponse> reply) : IChatClient
+    private sealed class ScriptedClient(Func<IEnumerable<ChatMessage>, ChatOptions?, ChatResponse> reply,
+        Func<ChatOptions?, CancellationToken, IAsyncEnumerable<ChatResponseUpdate>>? stream = null) : IChatClient
     {
         public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
             CancellationToken cancellationToken = default) => Task.FromResult(reply(messages, options));
 
         public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
-            ChatOptions? options = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+            ChatOptions? options = null, CancellationToken cancellationToken = default) => stream?.Invoke(options, cancellationToken) ?? throw new NotSupportedException();
 
         public object? GetService(Type serviceType, object? serviceKey = null) => null;
 
