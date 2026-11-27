@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.16.2
+
+- Scheduled research agents now use excerpts from their searches to write a final report when they reach the tool limit.
+- If an agent finishes without a report, the run is marked as failed. The previous research summary and your queued replies are preserved for the next run.
+
+
 ## 0.16.1
 
 - **Messages you send in Telegram now show up in the panel without reloading it.** With Telegram linked to your Home Assistant user (0.16.0), the two share one conversation — but the panel only fetched the history when the page first loaded, so anything written in the bot stayed invisible until you refreshed. The chat now reloads the conversation whenever you switch back to the tab. It deliberately does not refresh while an answer is streaming, so a reply being typed out is never wiped. (HPA-064.)
