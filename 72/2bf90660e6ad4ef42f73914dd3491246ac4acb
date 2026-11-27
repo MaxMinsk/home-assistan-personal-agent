@@ -1,0 +1,47 @@
+src/HaPersonalAgent/Agent/AgentRuntimeResultFactory.cs
+  s_ef9e8d7235fa81::t_abb35a1e229ddd 2,43-48
+  s_ef9e8d7235fa81::t_13330866c9e8c9 49-53
+src/HaPersonalAgent/Autonomous/AutonomousAgentRunner.cs
+  s_ef9e8d7235fa81::t_abb35a1e229ddd 105,195,198,205
+  s_ef9e8d7235fa81::t_1f2f04eb7f818e 95-102
+src/HaPersonalAgent/Autonomous/AutonomousReportChatClient.cs
+  s_ef9e8d7235fa81::t_abb35a1e229ddd 29,37,42-74
+  s_ef9e8d7235fa81::t_c41f2f238570a6 1-28,30-36,38-41,75-76
+src/HaPersonalAgent/Agent/AgentContext.cs
+  s_ef9e8d7235fa81::t_c4de9c47f75f9b 32-33
+src/HaPersonalAgent/Agent/AgentMafFactory.cs
+  s_ef9e8d7235fa81::t_7099be2113497e 102-106
+src/HaPersonalAgent/Agent/AgentRuntime.cs
+  s_ef9e8d7235fa81::t_1c3b9afd28a174 253,256,264
+src/HaPersonalAgent/Agent/AgentToolCatalog.cs
+  s_ef9e8d7235fa81::t_03ac3a2c340dfd 482-484
+src/HaPersonalAgent/Autonomous/AutonomousRunOutputParser.cs
+  s_ef9e8d7235fa81::t_fbd40410104f22 25-26,28,40-42
+tests/HaPersonalAgent.Tests/AutonomousReportTests.cs
+  s_ef9e8d7235fa81::t_4324e17abe48f3 1-105
+tests/HaPersonalAgent.Tests/WebSearchTests.cs
+  s_ef9e8d7235fa81::t_13a1360bf845cd 174-211,256,273
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.17",
+  "base_commit_sha": "722bf90660e6ad4ef42f73914dd3491246ac4acb",
+  "prompts": {},
+  "sessions": {
+    "s_ef9e8d7235fa81": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21c78-8357-79e3-880c-cb275aca4af0",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "MaxMinsk <makes74@live.com>",
+      "token_usage": {
+        "input_tokens": 75261,
+        "output_tokens": 14746,
+        "cache_creation_tokens": 0,
+        "cache_read_tokens": 2230400
+      },
+      "billing_source": "subscription"
+    }
+  }
+}
