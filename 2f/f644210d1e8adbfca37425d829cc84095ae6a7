@@ -1,0 +1,28 @@
+addon/CHANGELOG.md
+  s_ef9e8d7235fa81::t_1af549e07ff884 3-8
+addon/config.yaml
+  s_ef9e8d7235fa81::t_1af549e07ff884 2
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.17",
+  "base_commit_sha": "2ff644210d1e8adbfca37425d829cc84095ae6a7",
+  "prompts": {},
+  "sessions": {
+    "s_ef9e8d7235fa81": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21c78-8357-79e3-880c-cb275aca4af0",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "MaxMinsk <makes74@live.com>",
+      "token_usage": {
+        "input_tokens": 8645,
+        "output_tokens": 1097,
+        "cache_creation_tokens": 0,
+        "cache_read_tokens": 848384
+      },
+      "billing_source": "subscription"
+    }
+  }
+}
